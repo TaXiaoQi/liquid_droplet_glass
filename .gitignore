@@ -1,6 +1,5 @@
-﻿.dart_tool/
+﻿.idea/
+.vscode/
 build/
-pubspec.lock
-example/.dart_tool/
-example/build/
-example/pubspec.lock
+.dart_tool/
+*.iml
