@@ -105,6 +105,12 @@ class LiquidGlassSurface extends StatefulWidget {
   State<LiquidGlassSurface> createState() => _LiquidGlassSurfaceState();
 }
 
+/// 宿主注入的 shader 程序加载源：部分 Flutter 栈（含 OHOS fork）对
+/// `packages/` 键的 fromAsset 走 AssetManifest 校验并抛
+/// "Payload does not have valid identifier"，宿主用自家已验证可加载的
+/// 资产路径注入即可绕开；null（默认）用包内路径
+Future<ui.FragmentProgram>? liquidGlassOverrideProgramFuture;
+
 class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     with SingleTickerProviderStateMixin {
   static Future<ui.FragmentProgram>? _programFuture;
@@ -132,9 +138,11 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
   @override
   void initState() {
     super.initState();
-    _programFuture ??= ui.FragmentProgram.fromAsset(
-      'packages/liquid_droplet_glass/shaders/xianyu_liquid.frag',
-    );
+    _programFuture ??=
+        liquidGlassOverrideProgramFuture ??
+        ui.FragmentProgram.fromAsset(
+          'packages/liquid_droplet_glass/shaders/xianyu_liquid.frag',
+        );
     // shader 程序与占位采样图并行就绪后再绑定：占位图未就绪就绑定会抛
     // "missing a sampler uniform"，而先到先绑的旧写法在占位图晚到时直接
     // return 且永不重试 → shader 恒 null、永走磨砂降级（宿主未预热占位
