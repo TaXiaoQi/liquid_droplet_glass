@@ -135,8 +135,14 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     _programFuture ??= ui.FragmentProgram.fromAsset(
       'packages/liquid_droplet_glass/shaders/xianyu_liquid.frag',
     );
-    _programFuture!.then((p) {
+    // shader 程序与占位采样图并行就绪后再绑定：占位图未就绪就绑定会抛
+    // "missing a sampler uniform"，而先到先绑的旧写法在占位图晚到时直接
+    // return 且永不重试 → shader 恒 null、永走磨砂降级（宿主未预热占位
+    // 图时必踩），水滴整颗隐形只剩淡 tint
+    Future.wait([_programFuture!, ensureSamplerPlaceholder()])
+        .then((results) {
       if (!mounted) return;
+      final p = results[0] as ui.FragmentProgram;
       final placeholder = samplerPlaceholder;
       if (placeholder == null) return;
       _shader = p.fragmentShader();
@@ -147,6 +153,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     }).catchError((Object e) {
       debugPrint('[liquid_droplet_glass] shader load failed: $e');
     });
+    ensureSamplerPlaceholder();
     _tick.addListener(_onTick);
     DropletAmbience.isDragging.addListener(_onDraggingChanged);
     DropletAmbience.scrollTick.addListener(_onScrollTick);
