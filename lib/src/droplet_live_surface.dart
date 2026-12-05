@@ -1,0 +1,363 @@
+import 'dart:async';
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import 'droplet_ambience.dart';
+import 'droplet_texture.dart';
+
+/// 液态玻璃面（shader 宿主，公共渲染基元）：双层 BackdropFilter 架构 ——
+/// 第一层 blur（普通 backdrop 预模糊），第二层 ImageFilter.shader 采样
+/// backdrop 做折射/透镜/tint。`droplet: true` 时 shader 走水滴分支
+///（全表面放大 + 边带折射 + 7 谱色散 + 图标纹理 1:1 合成 + tint 按
+/// 折射内容亮度动态反色）。
+///
+/// 降级链：degraded（透明度<1 的 saveLayer 窗口）/ shader 加载失败 /
+/// 引擎 isShaderFilterSupported=false → 普通 blur + tint 磨砂兜底。
+class LiquidGlassSurface extends StatefulWidget {
+  const LiquidGlassSurface({
+    super.key,
+    required this.radius,
+    required this.refract,
+    required this.chroma,
+    required this.blurSigma,
+    required this.backgroundColor,
+    required this.specular,
+    required this.edgeAmount,
+    required this.saturation,
+    this.depthEffect = 0.0,
+    this.degraded = false,
+    this.droplet = false,
+    this.dropletDepth = 0.0,
+    this.dropletBand = 0.0,
+    this.dropletRefract = 0.0,
+    this.dropletChroma = 0.0,
+    this.dropletGapBand = 0.0,
+    this.tintInvert = false,
+    this.barTop = 0.0,
+    this.barBottom = 0.0,
+    this.iconImage,
+    this.iconOrigin = Offset.zero,
+    this.iconSize = Size.zero,
+    this.iconAccent = const Color(0x00000000),
+    this.pageImage,
+    this.pageOrigin = Offset.zero,
+    this.pageSize = Size.zero,
+    this.screenRect,
+    required this.child,
+  });
+
+  final double radius;
+  final double refract;
+  final double chroma;
+  final double blurSigma;
+  final Color backgroundColor;
+  final double specular;
+  final double edgeAmount;
+  final double saturation;
+
+  final double depthEffect;
+
+  /// 磨砂降级（透明度<1 的 saveLayer 窗口内 shader 采样失效 → 黑底）
+  final bool degraded;
+
+  /// 水滴透镜开关：true 时透镜圆心/半径由实测面几何推导（surface 即
+  /// 水滴包围圆）
+  final bool droplet;
+
+  /// 水滴面 tint 动态反色（shader 槽 35）：亮背景黑 10%/暗背景白 10%
+  final bool tintInvert;
+
+  /// 栏顶全局 y（逻辑 px，槽 36）：透镜「栏带判据」上缘
+  final double barTop;
+
+  /// 栏底全局 y（逻辑 px，槽 42）：透镜「栏带判据」下缘
+  final double barBottom;
+
+  final double dropletDepth;
+  final double dropletBand;
+  final double dropletRefract;
+  final double dropletChroma;
+
+  /// 色散外溢带：水滴超出栏缘的溢出量，彩虹只画缘外月牙带；0=无色散
+  final double dropletGapBand;
+
+  /// 栏内容捕获纹理（采样器 1）；null 时绑占位图（uIconOn=0）
+  final ui.Image? iconImage;
+  final Offset iconOrigin;
+  final Size iconSize;
+  final Color iconAccent;
+
+  /// 页面原始内容捕获纹理（采样器 2）；null 时 uPageOn=0 走玻璃面分支
+  final ui.Image? pageImage;
+  final Offset pageOrigin;
+  final Size pageSize;
+
+  /// 屏幕坐标玻璃矩形直传（逻辑 px）：提供时跳过 localToGlobal 实测，
+  /// 顶层 overlay 水滴的透镜 SDF 与裁剪逐帧严格同源（防快速移动月牙
+  /// 残影）；null 时自测几何
+  final Rect? screenRect;
+
+  final Widget child;
+
+  @override
+  State<LiquidGlassSurface> createState() => _LiquidGlassSurfaceState();
+}
+
+class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
+    with SingleTickerProviderStateMixin {
+  static Future<ui.FragmentProgram>? _programFuture;
+
+  static bool _kCapabilityWarned = false;
+
+  AnimationController? _tickC;
+  AnimationController get _tick => _tickC ??= AnimationController(
+        vsync: this,
+        duration: const Duration(seconds: 8),
+        value: 3.0,
+      );
+
+  /// 空闲冻结时长：无滚动/拖拽 1.6s 后停 tick（波动相位冻结，几何静止）
+  static const _kIdleFreezeMs = 1600;
+
+  ui.FragmentShader? _shader;
+  final GlobalKey _surfaceKey = GlobalKey();
+
+  double _glassDx = 0;
+  double _glassDy = 0;
+  double _glassW = 1;
+  double _glassH = 1;
+
+  @override
+  void initState() {
+    super.initState();
+    _programFuture ??= ui.FragmentProgram.fromAsset(
+      'packages/liquid_droplet_glass/shaders/xianyu_liquid.frag',
+    );
+    _programFuture!.then((p) {
+      if (!mounted) return;
+      final placeholder = samplerPlaceholder;
+      if (placeholder == null) return;
+      _shader = p.fragmentShader();
+      _shader!.setImageSampler(1, placeholder);
+      _shader!.setImageSampler(2, placeholder);
+      _writeUniforms(_shader!);
+      setState(() {});
+    }).catchError((Object e) {
+      debugPrint('[liquid_droplet_glass] shader load failed: $e');
+    });
+    _tick.addListener(_onTick);
+    DropletAmbience.isDragging.addListener(_onDraggingChanged);
+    DropletAmbience.scrollTick.addListener(_onScrollTick);
+    _nudgeLive();
+  }
+
+  @override
+  void didUpdateWidget(LiquidGlassSurface oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // 宿主每帧重建（长按放大/拖动）时同步重测玻璃几何并刷 uniforms：
+    // 折射透镜矩形必须跟随水滴当前位置与尺寸
+    final shader = _shader;
+    if (shader != null) {
+      _measureGeometry();
+      _writeUniforms(shader);
+    }
+  }
+
+  @override
+  void dispose() {
+    DropletAmbience.isDragging.removeListener(_onDraggingChanged);
+    DropletAmbience.scrollTick.removeListener(_onScrollTick);
+    _tickC?..removeListener(_onTick)..dispose();
+    super.dispose();
+  }
+
+  void _nudgeLive() {
+    if (!mounted) return;
+    _tick.repeat();
+    _idleTimer?.cancel();
+    _idleTimer = Timer(const Duration(milliseconds: _kIdleFreezeMs), () {
+      if (mounted) _tick.stop();
+    });
+  }
+
+  Timer? _idleTimer;
+
+  void _onDraggingChanged() {
+    if (DropletAmbience.isDragging.value) _nudgeLive();
+  }
+
+  void _onScrollTick() {
+    if (DropletAmbience.isTransitioning.value) return;
+    _nudgeLive();
+  }
+
+  void _onTick() {
+    if (!mounted) return;
+    _measureGeometry();
+    final shader = _shader;
+    if (shader != null) _writeUniforms(shader);
+    setState(() {});
+  }
+
+  void _measureGeometry() {
+    final sr = widget.screenRect;
+    if (sr != null) {
+      final dpr = View.of(context).devicePixelRatio;
+      _glassDx = sr.left * dpr;
+      _glassDy = sr.top * dpr;
+      _glassW = math.max(1.0, sr.width * dpr);
+      _glassH = math.max(1.0, sr.height * dpr);
+      return;
+    }
+    final ro = _surfaceKey.currentContext?.findRenderObject();
+    if (ro is! RenderBox || !ro.attached || !ro.hasSize) return;
+    // 采样原点信真实视图 dpr（MediaQuery dpr 会被 UI 缩放覆盖）
+    final dpr = View.of(context).devicePixelRatio;
+    final global = ro.localToGlobal(Offset.zero);
+    _glassDx = global.dx * dpr;
+    _glassDy = global.dy * dpr;
+    _glassW = math.max(1.0, ro.size.width * dpr);
+    _glassH = math.max(1.0, ro.size.height * dpr);
+  }
+
+  void _writeUniforms(ui.FragmentShader shader) {
+    final dpr = View.of(context).devicePixelRatio;
+    final view = View.of(context);
+    final bg = widget.backgroundColor;
+    final a = bg.a;
+    final minSide = math.min(_glassW, _glassH) / dpr;
+    final effRadius = math.min(widget.radius, minSide / 2);
+    shader
+      ..setFloat(0, view.physicalSize.width)
+      ..setFloat(1, view.physicalSize.height)
+      ..setFloat(2, DropletAmbience.scrollOffset.value)
+      ..setFloat(3, math.min(widget.refract, minSide * 0.375) * dpr)
+      ..setFloat(4, widget.chroma)
+      ..setFloat(5, 1.5 * dpr)
+      ..setFloat(6, bg.r * a)
+      ..setFloat(7, bg.g * a)
+      ..setFloat(8, bg.b * a)
+      ..setFloat(9, a)
+      ..setFloat(10, widget.specular)
+      ..setFloat(11, effRadius * dpr)
+      ..setFloat(12, _glassDx)
+      ..setFloat(13, _glassDy)
+      ..setFloat(14, _glassW)
+      ..setFloat(15, _glassH)
+      ..setFloat(16, math.min(widget.edgeAmount, minSide * 0.42) * dpr)
+      ..setFloat(17, widget.saturation)
+      ..setFloat(18, widget.depthEffect)
+      ..setFloat(19, _tick.value * 8.0)
+      ..setFloat(20, effRadius >= minSide / 2 - 0.5 ? 2.0 : 2.2);
+    if (widget.droplet) {
+      final hasIcon = widget.iconImage != null && widget.iconSize.width > 0;
+      shader
+        ..setFloat(21, _glassDx + _glassW / 2)
+        ..setFloat(22, _glassDy + _glassH / 2)
+        // 胶囊水滴：纵向半径取短边一半，横向半长 = 宽一半
+        ..setFloat(23, math.min(_glassW, _glassH) / 2)
+        ..setFloat(34, _glassW / 2)
+        ..setFloat(24, widget.dropletDepth)
+        ..setFloat(25, widget.dropletBand * dpr)
+        ..setFloat(26, widget.dropletRefract * dpr)
+        ..setFloat(27, widget.dropletChroma)
+        ..setFloat(33, widget.dropletGapBand * dpr)
+        ..setFloat(28, hasIcon ? 1.0 : 0.0)
+        ..setFloat(29, widget.iconOrigin.dx * dpr)
+        ..setFloat(30, widget.iconOrigin.dy * dpr)
+        ..setFloat(31, widget.iconSize.width * dpr)
+        ..setFloat(32, widget.iconSize.height * dpr)
+        ..setFloat(35, widget.tintInvert ? 1.0 : 0.0)
+        ..setFloat(36, widget.barTop * dpr)
+        ..setFloat(42, widget.barBottom * dpr)
+        ..setFloat(43, widget.iconAccent.r)
+        ..setFloat(44, widget.iconAccent.g)
+        ..setFloat(45, widget.iconAccent.b);
+      final hasPage = widget.pageImage != null && widget.pageSize.width > 0;
+      shader
+        ..setFloat(37, hasPage ? 1.0 : 0.0)
+        ..setFloat(38, widget.pageOrigin.dx * dpr)
+        ..setFloat(39, widget.pageOrigin.dy * dpr)
+        ..setFloat(40, widget.pageSize.width * dpr)
+        ..setFloat(41, widget.pageSize.height * dpr);
+      final iconTex = widget.iconImage;
+      if (iconTex != null) {
+        shader.setImageSampler(1, iconTex);
+      } else {
+        final placeholder = samplerPlaceholder;
+        if (placeholder != null) shader.setImageSampler(1, placeholder);
+      }
+      final pageTex = widget.pageImage;
+      if (pageTex != null) {
+        shader.setImageSampler(2, pageTex);
+      } else {
+        final placeholder = samplerPlaceholder;
+        if (placeholder != null) shader.setImageSampler(2, placeholder);
+      }
+    } else {
+      for (var i = 21; i <= 42; i++) {
+        shader.setFloat(i, 0.0);
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final shader = _shader;
+    if (widget.degraded ||
+        shader == null ||
+        !ui.ImageFilter.isShaderFilterSupported) {
+      if (!_kCapabilityWarned &&
+          shader != null &&
+          !ui.ImageFilter.isShaderFilterSupported) {
+        _kCapabilityWarned = true;
+        debugPrint(
+            '[liquid_droplet_glass] ImageFilter.shader unsupported, '
+            'falling back to blur');
+      }
+      return ClipRRect(
+        borderRadius: BorderRadius.circular(widget.radius),
+        child: BackdropFilter(
+          filter: ui.ImageFilter.blur(
+              sigmaX: widget.blurSigma, sigmaY: widget.blurSigma),
+          child: ColoredBox(
+            color: widget.backgroundColor,
+            child: widget.child,
+          ),
+        ),
+      );
+    }
+    return ClipRRect(
+      key: _surfaceKey,
+      borderRadius: BorderRadius.circular(widget.radius),
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          Positioned.fill(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.blur(
+                  sigmaX: widget.blurSigma, sigmaY: widget.blurSigma),
+              child: const SizedBox.expand(),
+            ),
+          ),
+          Positioned.fill(
+            child: BackdropFilter(
+              filter: ui.ImageFilter.shader(shader),
+              child: const SizedBox.expand(),
+            ),
+          ),
+          widget.child,
+        ],
+      ),
+    );
+  }
+}
+
+/// 水滴透镜默认 tint：深色玻璃底=白 ~9%（iOS Liquid Glass tab bar fill
+/// 取证等效量级），浅色=白 0.40 提亮。tintInvert=true 时 shader 会按
+/// 折射内容亮度动态反色，此值仅作 shader 不可用时的兜底。
+Color dropletGlassTint(bool isDark) => isDark
+    ? Color.fromARGB((0.09 * 255).round(), 0xFF, 0xFF, 0xFF)
+    : Color.fromARGB((0.40 * 255).round(), 0xFF, 0xFF, 0xFF);

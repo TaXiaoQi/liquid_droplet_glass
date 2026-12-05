@@ -1,0 +1,15 @@
+name: liquid_droplet_glass_example
+description: Demo of liquid_droplet_glass droplet tab indicator.
+publish_to: none
+
+environment:
+  sdk: ">=3.5.0 <4.0.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  liquid_droplet_glass:
+    path: ../
+
+flutter:
+  uses-material-design: true
