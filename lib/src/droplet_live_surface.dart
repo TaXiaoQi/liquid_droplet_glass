@@ -144,11 +144,17 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       if (!mounted) return;
       final p = results[0] as ui.FragmentProgram;
       final placeholder = samplerPlaceholder;
-      if (placeholder == null) return;
+      if (placeholder == null) {
+        debugPrint('[liquid_droplet_glass] placeholder still null after wait');
+        return;
+      }
       _shader = p.fragmentShader();
       _shader!.setImageSampler(1, placeholder);
       _shader!.setImageSampler(2, placeholder);
       _writeUniforms(_shader!);
+      debugPrint(
+          '[liquid_droplet_glass] shader ready '
+          '(shaderFilterSupported=${ui.ImageFilter.isShaderFilterSupported})');
       setState(() {});
     }).catchError((Object e) {
       debugPrint('[liquid_droplet_glass] shader load failed: $e');
