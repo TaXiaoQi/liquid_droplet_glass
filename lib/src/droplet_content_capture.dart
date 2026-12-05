@@ -52,7 +52,18 @@ class DropletContentCapture {
         ro.size.isEmpty) {
       return;
     }
-    if (kDebugMode && ro.debugNeedsPaint) return;
+    if (kDebugMode && ro.debugNeedsPaint) {
+      // debug 下边界尚待绘制：静默放弃会让顶栏指示器这类「静止后不再
+      // rebuild」的宿主永远捕不到纹理（孔已裁、图标缺失 = 空胶囊），
+      // 必须自续重探直至落捕
+      if (_retries < 40) {
+        _retries++;
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          _captureWhenStable(context, settleGate);
+        });
+      }
+      return;
+    }
     final topLeft = ro.localToGlobal(Offset.zero);
     final bottomRight =
         ro.localToGlobal(Offset(ro.size.width, ro.size.height));
