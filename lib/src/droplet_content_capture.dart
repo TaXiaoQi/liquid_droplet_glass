@@ -8,11 +8,19 @@ import 'droplet_texture.dart';
 /// rect 一致才落捕）+ 120ms 节流 toImage。变形/按压/拖拽中跳过（歪
 /// 纹理防烘焙）。旧图替换帧末释放。宿主持有一例，每帧调 [schedule]。
 class DropletContentCapture {
-  DropletContentCapture({required this.captureKey, DateTime? now})
-      : bornAt = now ?? DateTime.now();
+  DropletContentCapture({
+    required this.captureKey,
+    this.onChanged,
+    DateTime? now,
+  }) : bornAt = now ?? DateTime.now();
 
   /// 包住待捕获内容的 RepaintBoundary 键
   final GlobalKey captureKey;
+
+  /// 纹理到货/替换回调：捕获器不持有 Element，宿主（指示器）在回调里
+  /// 自行 setState——否则静止后不再 rebuild 的宿主永远读不到 texture
+  ///（树内透镜无纹理 = 灰玻璃泡盖住真实标签）
+  final VoidCallback? onChanged;
 
   /// 装载时刻：入场动画窗口（默认 2.5s）内的首捕会把放大帧烘焙进纹理，
   /// 推迟到窗口后（settleGate 传 Duration.zero 关闭该门）
@@ -93,9 +101,20 @@ class DropletContentCapture {
       final old = texture;
       texture = DropletTexture(image: img, rect: rect);
       _texAt = DateTime.now();
+      onChanged?.call();
       if (old != null) {
-        WidgetsBinding.instance
-            .addPostFrameCallback((_) => old.image.dispose());
+        // 延迟两帧释放（不能一帧）：消费方（透镜/宿主）在替换次帧的
+        // build 才换新纹理，而其 LiveLiquidSurface 的 tick 在次帧
+        // beginFrame 更早执行——一帧释放会让 tick 仍持旧图触发
+        // setImageSampler(disposed) 崩溃（真机「Image has been disposed」
+        // 中断 beginFrame，当帧孔裁剪/快照/透镜更新全部丢帧 = 残影）。
+        // 两帧后消费方必已换新（onChanged→setState 次帧重建），旧图
+        // 自此再无人采样
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          WidgetsBinding.instance.addPostFrameCallback(
+            (_) => old.image.dispose(),
+          );
+        });
       }
     } catch (_) {
       // 捕获失败保持上次纹理（透镜退化为纯玻璃面折射，不闪黑）
