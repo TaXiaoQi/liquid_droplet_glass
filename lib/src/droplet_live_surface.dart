@@ -159,6 +159,15 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       _shader = p.fragmentShader();
       _shader!.setImageSampler(1, placeholder);
       _shader!.setImageSampler(2, placeholder);
+      // 采样器 3（uSnapTex，转场快照折射背板）：主工程 frag 已声明第 4 个
+      // 采样器且经 liquidGlassOverrideProgramFuture 注入本包——引擎
+      // ValidateImageFilter 要求索引 ≥1 的采样器全部已绑定，漏绑即每次
+      // 构造 ImageFilter.shader 抛 "missing a sampler uniform"。本包不走
+      // 快照路径（uSnapOn 恒 0 不会采样），绑占位图仅为满足引擎校验；
+      // try/catch 兜住程序侧采样器数 <4 的注入情形（越界索引原生会抛）
+      try {
+        _shader!.setImageSampler(3, placeholder);
+      } catch (_) {}
       _writeUniforms(_shader!);
       debugPrint(
           '[liquid_droplet_glass] shader ready '
