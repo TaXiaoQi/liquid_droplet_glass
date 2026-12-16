@@ -303,7 +303,14 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       ..setFloat(19, _tick.value * 8.0)
       ..setFloat(20, effRadius >= minSide / 2 - 0.5 ? 2.0 : 2.2);
     if (widget.droplet) {
-      final hasIcon = widget.iconImage != null && widget.iconSize.width > 0;
+      // 释放竞态守卫：宿主替换纹理后旧图两帧延迟释放，但极端时序下
+      // （换页高频替换/宿主 dispose 单帧清理）tick 可能仍持已释放引用
+      // ——debug 下 setImageSampler 断言「Image has been disposed」（真
+      // 机点击换页 toast：painting.dart 6490）。绑定点逐个校验，
+      // disposed 视同缺纹理（uIconOn/uPageOn/uSnapOn 关门 + 占位图绑定）
+      final iconTex = widget.iconImage;
+      final iconAlive = iconTex != null && !iconTex.debugDisposed;
+      final hasIcon = iconAlive && widget.iconSize.width > 0;
       shader
         ..setFloat(21, _glassDx + _glassW / 2)
         ..setFloat(22, _glassDy + _glassH / 2)
@@ -326,26 +333,26 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
         ..setFloat(43, widget.iconAccent.r)
         ..setFloat(44, widget.iconAccent.g)
         ..setFloat(45, widget.iconAccent.b);
-      final hasPage = widget.pageImage != null && widget.pageSize.width > 0;
+      final pageTex = widget.pageImage;
+      final pageAlive = pageTex != null && !pageTex.debugDisposed;
+      final hasPage = pageAlive && widget.pageSize.width > 0;
       shader
         ..setFloat(37, hasPage ? 1.0 : 0.0)
         ..setFloat(38, widget.pageOrigin.dx * dpr)
         ..setFloat(39, widget.pageOrigin.dy * dpr)
         ..setFloat(40, widget.pageSize.width * dpr)
         ..setFloat(41, widget.pageSize.height * dpr);
-      final iconTex = widget.iconImage;
-      if (iconTex != null) {
-        shader.setImageSampler(1, iconTex);
-      } else {
-        final placeholder = samplerPlaceholder;
-        if (placeholder != null) shader.setImageSampler(1, placeholder);
-      }
-      final pageTex = widget.pageImage;
-      if (pageTex != null) {
+      if (pageTex != null && pageAlive) {
         shader.setImageSampler(2, pageTex);
       } else {
         final placeholder = samplerPlaceholder;
         if (placeholder != null) shader.setImageSampler(2, placeholder);
+      }
+      if (iconTex != null && iconAlive) {
+        shader.setImageSampler(1, iconTex);
+      } else {
+        final placeholder = samplerPlaceholder;
+        if (placeholder != null) shader.setImageSampler(1, placeholder);
       }
       // 快照折射背板（chrome 缓存帧，槽 47-54 / uP11-uP12）：顶层水滴
       // 透镜的栏带基底改读定格帧——顶层 overlay 实时 backdrop 采样在
@@ -354,9 +361,10 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       // setFloat 越界（程序侧 uniform 少于本写入）会抛，try/catch 兜住
       // 旧程序注入情形
       final snapTex = widget.snapshotImage;
+      final snapAlive = snapTex != null && !snapTex.debugDisposed;
       try {
         shader
-          ..setFloat(47, snapTex != null ? 1.0 : 0.0)
+          ..setFloat(47, snapAlive ? 1.0 : 0.0)
           ..setFloat(48, widget.snapshotOriginPx.dx)
           ..setFloat(49, widget.snapshotOriginPx.dy)
           ..setFloat(50, 0.0)
@@ -365,7 +373,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
           ..setFloat(53, 0.0)
           ..setFloat(54, 0.0);
       } catch (_) {}
-      if (snapTex != null) {
+      if (snapTex != null && snapAlive) {
         shader.setImageSampler(3, snapTex);
       } else {
         final placeholder = samplerPlaceholder;

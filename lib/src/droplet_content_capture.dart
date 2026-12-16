@@ -125,13 +125,19 @@ class DropletContentCapture {
     }
   }
 
-  /// 卸载时旧图延迟释放（shader/raster 可能仍在采样上一帧的层）
+  /// 卸载时旧图延迟释放（shader/raster 可能仍在采样上一帧的层）。
+  /// 两帧口径（与替换路径一致）：透镜 tick 在次帧 beginFrame 早于
+  /// build，单帧释放会让 tick 仍持旧图触发 setImageSampler 断言
+  /// （真机点击换页 toast：painting.dart 6490）
   void dispose() {
     final tex = texture;
     texture = null;
     if (tex != null) {
-      WidgetsBinding.instance
-          .addPostFrameCallback((_) => tex.image.dispose());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        WidgetsBinding.instance.addPostFrameCallback(
+          (_) => tex.image.dispose(),
+        );
+      });
     }
   }
 }
