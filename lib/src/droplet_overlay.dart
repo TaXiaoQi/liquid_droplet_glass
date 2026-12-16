@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
@@ -124,6 +125,9 @@ class DropletOverlayHost extends StatefulWidget {
     this.hidden = false,
     this.hiddenOpacity = 0.0,
     this.requireBarTextureAtRest = false,
+    this.snapshotImage,
+    this.snapshotOriginPx = Offset.zero,
+    this.snapshotExtentPx = Size.zero,
   });
 
   final DropletOverlayChannel channel;
@@ -139,6 +143,19 @@ class DropletOverlayHost extends StatefulWidget {
 
   /// 静息（liquid=false）是否等待栏内容纹理到货才渲染（底栏 true，见
   /// 类注释；顶栏 pill 静息交还树内渲染，false）
+
+  /// Chrome 缓存帧快照（宿主传入，透镜采样器 3）：顶层透镜栏带折射源。
+  /// 顶层 overlay 实时 backdrop 采样在部分 Impeller 设备上读黑（真机
+  /// 实测静息水滴栏带黑块）——帧里烘的正是无图标栏面（真实图标已孔裁
+  /// 剪让位）。调用方随 chromeGlassFrame 更新重建本宿主即可换帧。
+  /// null = 实时 backdrop 路径（既有行为）
+  final ui.Image? snapshotImage;
+
+  /// 快照源左上角（屏幕物理 px）：帧图锚定 chrome 面并集左上角
+  final Offset snapshotOriginPx;
+
+  /// 快照源宽高（屏幕物理 px）＝并集×dpr
+  final Size snapshotExtentPx;
   final bool requireBarTextureAtRest;
 
   @override
@@ -253,6 +270,9 @@ class _DropletOverlayHostState extends State<DropletOverlayHost> {
                             pageOrigin:
                                 pageTex?.rect.topLeft ?? Offset.zero,
                             pageSize: pageTex?.rect.size ?? Size.zero,
+                            snapshotImage: widget.snapshotImage,
+                            snapshotOriginPx: widget.snapshotOriginPx,
+                            snapshotExtentPx: widget.snapshotExtentPx,
                           ),
                         ),
                       ),

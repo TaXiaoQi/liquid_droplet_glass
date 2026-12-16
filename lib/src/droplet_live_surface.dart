@@ -45,6 +45,9 @@ class LiquidGlassSurface extends StatefulWidget {
     this.pageOrigin = Offset.zero,
     this.pageSize = Size.zero,
     this.screenRect,
+    this.snapshotImage,
+    this.snapshotOriginPx = Offset.zero,
+    this.snapshotExtentPx = Size.zero,
     required this.child,
   });
 
@@ -98,6 +101,22 @@ class LiquidGlassSurface extends StatefulWidget {
   /// 顶层 overlay 水滴的透镜 SDF 与裁剪逐帧严格同源（防快速移动月牙
   /// 残影）；null 时自测几何
   final Rect? screenRect;
+
+  /// Chrome 缓存帧快照（采样器 3）：顶层水滴透镜的栏带折射源。顶层
+  /// overlay 的实时 backdrop 采样在部分 Impeller 设备上不可靠（backdrop
+  /// 未烘焙/嵌套采样读黑，真机实测：静息水滴栏带黑块、栏缘外正常）——
+  /// 与 chrome 面「快照替代实时采样」同构，帧里烘的正是无图标栏面
+  /// （真实图标已孔裁剪让位，由 compositeIcon 另行合成）。null = 不启用
+  /// （uSnapOn=0 走实时 backdrop，mini 条壳路径等既有消费者不变）
+  final ui.Image? snapshotImage;
+
+  /// 快照源左上角（屏幕物理 px）：chrome 缓存帧为 chrome 面并集、内容
+  /// 锚定并集左上角，须减去；全屏快照传 Offset.zero
+  final Offset snapshotOriginPx;
+
+  /// 快照源宽高（屏幕物理 px）：帧图尺寸 = 并集×dpr；宽高 ≤0 时 shader
+  /// 回退 uSize 全屏口径（与既有转场快照消费者逐位等价）
+  final Size snapshotExtentPx;
 
   final Widget child;
 
@@ -162,11 +181,13 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       // 采样器 3（uSnapTex，转场快照折射背板）：主工程 frag 已声明第 4 个
       // 采样器且经 liquidGlassOverrideProgramFuture 注入本包——引擎
       // ValidateImageFilter 要求索引 ≥1 的采样器全部已绑定，漏绑即每次
-      // 构造 ImageFilter.shader 抛 "missing a sampler uniform"。本包不走
-      // 快照路径（uSnapOn 恒 0 不会采样），绑占位图仅为满足引擎校验；
-      // try/catch 兜住程序侧采样器数 <4 的注入情形（越界索引原生会抛）
+      // 构造 ImageFilter.shader 抛 "missing a sampler uniform"。此处先绑
+      // 占位图满足校验；宿主传入 snapshotImage（chrome 缓存帧）后由
+      // _writeUniforms 换绑真实快照。try/catch 兜住程序侧采样器数 <4 的
+      // 注入情形（越界索引原生会抛）
       try {
-        _shader!.setImageSampler(3, placeholder);
+        _shader!.setImageSampler(
+            3, widget.snapshotImage ?? placeholder);
       } catch (_) {}
       _writeUniforms(_shader!);
       debugPrint(
@@ -325,6 +346,34 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       } else {
         final placeholder = samplerPlaceholder;
         if (placeholder != null) shader.setImageSampler(2, placeholder);
+      }
+      // 快照折射背板（chrome 缓存帧，槽 47-54 / uP11-uP12）：顶层水滴
+      // 透镜的栏带基底改读定格帧——顶层 overlay 实时 backdrop 采样在
+      // 部分 Impeller 设备上读黑（真机实测）。全屏快照消费者（主工程
+      // 转场路径）不写 48-54，shader 侧回退 uSize 全屏口径逐位兼容。
+      // setFloat 越界（程序侧 uniform 少于本写入）会抛，try/catch 兜住
+      // 旧程序注入情形
+      final snapTex = widget.snapshotImage;
+      try {
+        shader
+          ..setFloat(47, snapTex != null ? 1.0 : 0.0)
+          ..setFloat(48, widget.snapshotOriginPx.dx)
+          ..setFloat(49, widget.snapshotOriginPx.dy)
+          ..setFloat(50, 0.0)
+          ..setFloat(51, widget.snapshotExtentPx.width)
+          ..setFloat(52, widget.snapshotExtentPx.height)
+          ..setFloat(53, 0.0)
+          ..setFloat(54, 0.0);
+      } catch (_) {}
+      if (snapTex != null) {
+        shader.setImageSampler(3, snapTex);
+      } else {
+        final placeholder = samplerPlaceholder;
+        if (placeholder != null) {
+          try {
+            shader.setImageSampler(3, placeholder);
+          } catch (_) {}
+        }
       }
     } else {
       for (var i = 21; i <= 42; i++) {

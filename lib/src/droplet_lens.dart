@@ -28,6 +28,9 @@ class LiquidDropletLens extends StatelessWidget {
     this.pageImage,
     this.pageOrigin = Offset.zero,
     this.pageSize = Size.zero,
+    this.snapshotImage,
+    this.snapshotOriginPx = Offset.zero,
+    this.snapshotExtentPx = Size.zero,
     this.barTop = 0,
     this.barBottom = 0,
     this.gapBand = 0,
@@ -71,6 +74,12 @@ class LiquidDropletLens extends StatelessWidget {
   final ui.Image? pageImage;
   final Offset pageOrigin;
   final Size pageSize;
+
+  /// Chrome 缓存帧快照（采样器 3）：顶层透镜栏带折射源（实时 backdrop
+  /// 采样不可靠设备的定格替代）；null = 实时 backdrop 路径
+  final ui.Image? snapshotImage;
+  final Offset snapshotOriginPx;
+  final Size snapshotExtentPx;
 
   /// 栏条带全局 y 上/下缘（逻辑 px，上下缘各内缩 4px 由调用方完成）
   final double barTop;
@@ -116,6 +125,9 @@ class LiquidDropletLens extends StatelessWidget {
           pageImage: pageImage,
           pageOrigin: pageOrigin,
           pageSize: pageSize,
+          snapshotImage: snapshotImage,
+          snapshotOriginPx: snapshotOriginPx,
+          snapshotExtentPx: snapshotExtentPx,
           child: const SizedBox.expand(),
         ),
         CustomPaint(
