@@ -49,7 +49,7 @@ class DropletContentCapture {
     });
   }
 
-  Future<void> _captureWhenStable(
+  void _captureWhenStable(
     BuildContext context,
     Duration settleGate,
   ) async {
@@ -97,7 +97,11 @@ class DropletContentCapture {
     }
     try {
       final dpr = MediaQuery.devicePixelRatioOf(context);
-      final img = await ro.toImage(pixelRatio: dpr);
+      // 同步抓帧（Scene.toImageSync）：toImage 读回型在部分 Impeller
+      // 设备上静默失败（宿主真机实证，底栏同源病），失败被吞后 texture
+      // 恒 null，静息透镜/孔裁剪永远等不到纹理
+      final img = captureBoundarySync(ro, dpr);
+      if (img == null) return;
       final old = texture;
       texture = DropletTexture(image: img, rect: rect);
       _texAt = DateTime.now();

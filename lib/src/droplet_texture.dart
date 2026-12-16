@@ -1,6 +1,7 @@
 import 'dart:ui' as ui;
 
-import 'package:flutter/widgets.dart';
+import 'package:flutter/rendering.dart';
+import 'package:vector_math/vector_math_64.dart' as vmath;
 
 /// 栏内容捕获纹理：对内容行（图标+文字）的 RepaintBoundary 低频 toImage
 /// 产物。喂给水滴透镜 shader 采样器 1 —— 嵌套 backdrop 采不到栏面图标，
@@ -34,7 +35,10 @@ Future<void> ensureSamplerPlaceholder() async {
       Paint()..color = const Color(0x00000000),
     );
     final picture = recorder.endRecording();
-    final img = await picture.toImage(1, 1);
+    // toImageSync（纹理驻留 GPU，立即返回句柄）：toImage 读回型在部分
+    // Impeller 设备上静默失败（宿主真机实证，三次红屏的共同土壤），
+    // 失败即占位图恒 null → 采样器兜底链断、shader 门异常
+    final img = picture.toImageSync(1, 1);
     picture.dispose();
     _placeholder = img;
   } catch (_) {
@@ -45,3 +49,32 @@ Future<void> ensureSamplerPlaceholder() async {
 }
 
 ui.Image? get samplerPlaceholder => _placeholder;
+
+/// RepaintBoundary 同步抓帧（Scene.toImageSync，纹理驻留 GPU）：
+/// RenderRepaintBoundary.toImage（读回型）在部分 Impeller 设备上静默
+/// 失败（宿主真机实证），且逐次 GPU 读回贵一个量级。与宿主 chrome
+/// 缓存帧链路的 captureRegionSync 同构：updateSubtreeNeedsAddToScene
+/// 保证场景树最新、addToScene 无条件执行（空场景 toImageSync 产出全
+/// 黑帧）、帧末 dispose scene
+ui.Image? captureBoundarySync(RenderRepaintBoundary box, double dpr) {
+  final layer = box.debugLayer;
+  if (layer is! OffsetLayer || !box.attached) return null;
+  final w = (box.size.width * dpr).round();
+  final h = (box.size.height * dpr).round();
+  if (w <= 0 || h <= 0) return null;
+  layer.updateSubtreeNeedsAddToScene();
+  final builder = ui.SceneBuilder();
+  try {
+    builder.pushTransform(vmath.Matrix4.diagonal3Values(dpr, dpr, 1).storage);
+    layer.addToScene(builder);
+    builder.pop();
+    final scene = builder.build();
+    try {
+      return scene.toImageSync(w, h);
+    } finally {
+      scene.dispose();
+    }
+  } catch (_) {
+    return null;
+  }
+}
