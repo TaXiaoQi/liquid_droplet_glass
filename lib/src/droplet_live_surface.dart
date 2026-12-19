@@ -185,9 +185,10 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       // 占位图满足校验；宿主传入 snapshotImage（chrome 缓存帧）后由
       // _writeUniforms 换绑真实快照。try/catch 兜住程序侧采样器数 <4 的
       // 注入情形（越界索引原生会抛）
+      final snapInit = widget.snapshotImage;
+      final snapInitAlive = snapInit != null && !snapInit.debugDisposed;
       try {
-        _shader!.setImageSampler(
-            3, widget.snapshotImage ?? placeholder);
+        _shader!.setImageSampler(3, snapInitAlive ? snapInit : placeholder);
       } catch (_) {}
       _writeUniforms(_shader!);
       debugPrint(
@@ -386,6 +387,38 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     } else {
       for (var i = 21; i <= 42; i++) {
         shader.setFloat(i, 0.0);
+      }
+      // 快照背板（非 droplet 实例，mini 条壳路径）：宿主传入 chrome 缓存
+      // 帧裁剪条时启用 uSnapOn——本面是 blur+shader 双 BackdropFilter 嵌套
+      // 结构，shader 层对嵌套 backdrop 的实时采样在本机 Impeller 上静息
+      // 读黑（真机四轮实证），快照分支合成期零 backdrop 依赖免疫（顶层
+      // 水滴透镜同构已真机验证）。裁剪条由宿主侧按本面 sigma 预模糊产出
+      final snapTex = widget.snapshotImage;
+      final snapAlive = snapTex != null && !snapTex.debugDisposed;
+      try {
+        shader
+          ..setFloat(47, snapAlive ? 1.0 : 0.0)
+          ..setFloat(48, widget.snapshotOriginPx.dx)
+          ..setFloat(49, widget.snapshotOriginPx.dy)
+          ..setFloat(50, 0.0)
+          ..setFloat(51, widget.snapshotExtentPx.width)
+          ..setFloat(52, widget.snapshotExtentPx.height)
+          ..setFloat(53, 0.0)
+          ..setFloat(54, 0.0);
+      } catch (_) {}
+      if (snapAlive) {
+        try {
+          shader.setImageSampler(3, snapTex);
+        } catch (_) {}
+      } else {
+        // 采样器 3 必须始终绑定有效非空纹理（快照释放/失效后回绑占位图，
+        // 与 droplet 分支及宿主 backing 约定一致）
+        final placeholder = samplerPlaceholder;
+        if (placeholder != null) {
+          try {
+            shader.setImageSampler(3, placeholder);
+          } catch (_) {}
+        }
       }
     }
   }
