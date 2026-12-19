@@ -2,10 +2,16 @@ import 'dart:async';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 
 import 'droplet_ambience.dart';
 import 'droplet_texture.dart';
+
+/// release 安全的纹理判活：`Image.debugDisposed` 仅 asserts 开启时可用，
+/// release/profile 直接调用会抛 StateError；非 debug 模式按非空判活。
+bool _imageAlive(ui.Image? image) =>
+    image != null && (!kDebugMode || !image.debugDisposed);
 
 /// 液态玻璃面（shader 宿主，公共渲染基元）：双层 BackdropFilter 架构 ——
 /// 第一层 blur（普通 backdrop 预模糊），第二层 ImageFilter.shader 采样
@@ -186,9 +192,9 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       // _writeUniforms 换绑真实快照。try/catch 兜住程序侧采样器数 <4 的
       // 注入情形（越界索引原生会抛）
       final snapInit = widget.snapshotImage;
-      final snapInitAlive = snapInit != null && !snapInit.debugDisposed;
+      final snapInitAlive = _imageAlive(snapInit);
       try {
-        _shader!.setImageSampler(3, snapInitAlive ? snapInit : placeholder);
+        _shader!.setImageSampler(3, snapInitAlive ? snapInit! : placeholder);
       } catch (_) {}
       _writeUniforms(_shader!);
       debugPrint(
@@ -310,7 +316,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       // 机点击换页 toast：painting.dart 6490）。绑定点逐个校验，
       // disposed 视同缺纹理（uIconOn/uPageOn/uSnapOn 关门 + 占位图绑定）
       final iconTex = widget.iconImage;
-      final iconAlive = iconTex != null && !iconTex.debugDisposed;
+      final iconAlive = _imageAlive(iconTex);
       final hasIcon = iconAlive && widget.iconSize.width > 0;
       shader
         ..setFloat(21, _glassDx + _glassW / 2)
@@ -335,7 +341,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
         ..setFloat(44, widget.iconAccent.g)
         ..setFloat(45, widget.iconAccent.b);
       final pageTex = widget.pageImage;
-      final pageAlive = pageTex != null && !pageTex.debugDisposed;
+      final pageAlive = _imageAlive(pageTex);
       final hasPage = pageAlive && widget.pageSize.width > 0;
       shader
         ..setFloat(37, hasPage ? 1.0 : 0.0)
@@ -362,7 +368,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       // setFloat 越界（程序侧 uniform 少于本写入）会抛，try/catch 兜住
       // 旧程序注入情形
       final snapTex = widget.snapshotImage;
-      final snapAlive = snapTex != null && !snapTex.debugDisposed;
+      final snapAlive = _imageAlive(snapTex);
       try {
         shader
           ..setFloat(47, snapAlive ? 1.0 : 0.0)
@@ -394,7 +400,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       // 读黑（真机四轮实证），快照分支合成期零 backdrop 依赖免疫（顶层
       // 水滴透镜同构已真机验证）。裁剪条由宿主侧按本面 sigma 预模糊产出
       final snapTex = widget.snapshotImage;
-      final snapAlive = snapTex != null && !snapTex.debugDisposed;
+      final snapAlive = _imageAlive(snapTex);
       try {
         shader
           ..setFloat(47, snapAlive ? 1.0 : 0.0)
@@ -406,7 +412,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
           ..setFloat(53, 0.0)
           ..setFloat(54, 0.0);
       } catch (_) {}
-      if (snapAlive) {
+      if (snapAlive && snapTex != null) {
         try {
           shader.setImageSampler(3, snapTex);
         } catch (_) {}
