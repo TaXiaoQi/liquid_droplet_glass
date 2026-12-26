@@ -13,6 +13,21 @@ import 'droplet_texture.dart';
 bool _imageAlive(ui.Image? image) =>
     image != null && (!kDebugMode || !image.debugDisposed);
 
+/// 与主工程 cheapBackdropBlur 同构的低分辨率模糊：先在 1/d 尺寸纹理上
+/// 做 sigma/d 高斯再放大回 d 倍，d=2 边缘平滑且模糊带宽减半。
+ui.ImageFilter _downscaledBlur(double sigma, int downscale) {
+  final d = downscale.toDouble();
+  return ui.ImageFilter.compose(
+    outer: ui.ImageFilter.matrix(Matrix4.diagonal3Values(d, d, 1).storage),
+    inner: ui.ImageFilter.compose(
+      outer: ui.ImageFilter.blur(sigmaX: sigma / d, sigmaY: sigma / d),
+      inner: ui.ImageFilter.matrix(
+        Matrix4.diagonal3Values(1 / d, 1 / d, 1).storage,
+      ),
+    ),
+  );
+}
+
 /// 液态玻璃面（shader 宿主，公共渲染基元）：双层 BackdropFilter 架构 ——
 /// 第一层 blur（普通 backdrop 预模糊），第二层 ImageFilter.shader 采样
 /// backdrop 做折射/透镜/tint。`droplet: true` 时 shader 走水滴分支
@@ -149,11 +164,32 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
         value: 3.0,
       );
 
-  /// 空闲冻结时长：无滚动/拖拽 1.6s 后停 tick（波动相位冻结，几何静止）
-  static const _kIdleFreezeMs = 1600;
+  /// 空闲冻结时长：无滚动/拖拽 240ms 后停 tick（仅保留极短几何过渡缓冲，
+  /// 连续切页不再 100% 占空）
+  static const _kIdleFreezeMs = 240;
 
   ui.FragmentShader? _shader;
   final GlobalKey _surfaceKey = GlobalKey();
+  bool _tickerOn = true;
+  double _lastWrittenScroll = 0;
+
+  ui.ImageFilter? _cachedBlurFilter;
+  double _cachedBlurSigma = -1;
+  ui.ImageFilter? _cachedShaderFilter;
+  bool _shaderFilterUsable = ui.ImageFilter.isShaderFilterSupported;
+
+  ui.ImageFilter? _makeShaderFilter(ui.FragmentShader shader) {
+    if (!_shaderFilterUsable) return null;
+    try {
+      return ui.ImageFilter.shader(shader);
+    } catch (_) {
+      // 非 Impeller 环境（如 Skia 单测运行时）构造失败：关闭本实例的
+      // shader filter 路径并回退到普通模糊，避免后续 tick 反复抛异常。
+      _shaderFilterUsable = false;
+      _cachedShaderFilter = null;
+      return null;
+    }
+  }
 
   double _glassDx = 0;
   double _glassDy = 0;
@@ -163,8 +199,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
   @override
   void initState() {
     super.initState();
-    _programFuture ??=
-        liquidGlassOverrideProgramFuture ??
+    _programFuture ??= liquidGlassOverrideProgramFuture ??
         ui.FragmentProgram.fromAsset(
           'packages/liquid_droplet_glass/shaders/xianyu_liquid.frag',
         );
@@ -172,8 +207,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     // "missing a sampler uniform"，而先到先绑的旧写法在占位图晚到时直接
     // return 且永不重试 → shader 恒 null、永走磨砂降级（宿主未预热占位
     // 图时必踩），水滴整颗隐形只剩淡 tint
-    Future.wait([_programFuture!, ensureSamplerPlaceholder()])
-        .then((results) {
+    Future.wait([_programFuture!, ensureSamplerPlaceholder()]).then((results) {
       if (!mounted) return;
       final p = results[0] as ui.FragmentProgram;
       final placeholder = samplerPlaceholder;
@@ -197,8 +231,9 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
         _shader!.setImageSampler(3, snapInitAlive ? snapInit! : placeholder);
       } catch (_) {}
       _writeUniforms(_shader!);
-      debugPrint(
-          '[liquid_droplet_glass] shader ready '
+      _lastWrittenScroll = DropletAmbience.scrollOffset.value;
+      _cachedShaderFilter = _makeShaderFilter(_shader!);
+      debugPrint('[liquid_droplet_glass] shader ready '
           '(shaderFilterSupported=${ui.ImageFilter.isShaderFilterSupported})');
       setState(() {});
     }).catchError((Object e) {
@@ -220,6 +255,8 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     if (shader != null) {
       _measureGeometry();
       _writeUniforms(shader);
+      _lastWrittenScroll = DropletAmbience.scrollOffset.value;
+      _cachedShaderFilter = _makeShaderFilter(shader);
     }
   }
 
@@ -227,12 +264,25 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
   void dispose() {
     DropletAmbience.isDragging.removeListener(_onDraggingChanged);
     DropletAmbience.scrollTick.removeListener(_onScrollTick);
-    _tickC?..removeListener(_onTick)..dispose();
+    _idleTimer?.cancel();
+    _tickC
+      ?..removeListener(_onTick)
+      ..dispose();
     super.dispose();
   }
 
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _tickerOn = TickerMode.valuesOf(context).enabled;
+    if (!_tickerOn && _tick.isAnimating) {
+      _tick.stop();
+      _idleTimer?.cancel();
+    }
+  }
+
   void _nudgeLive() {
-    if (!mounted) return;
+    if (!mounted || !_tickerOn || DropletAmbience.isTransitioning.value) return;
     _tick.repeat();
     _idleTimer?.cancel();
     _idleTimer = Timer(const Duration(milliseconds: _kIdleFreezeMs), () {
@@ -243,19 +293,43 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
   Timer? _idleTimer;
 
   void _onDraggingChanged() {
-    if (DropletAmbience.isDragging.value) _nudgeLive();
+    if (_tickerOn && DropletAmbience.isDragging.value) _nudgeLive();
   }
 
   void _onScrollTick() {
-    if (DropletAmbience.isTransitioning.value) return;
+    if (!_tickerOn || DropletAmbience.isTransitioning.value) return;
     _nudgeLive();
   }
 
   void _onTick() {
     if (!mounted) return;
+    if (!_tickerOn) {
+      _tick.stop();
+      return;
+    }
+    final oldDx = _glassDx;
+    final oldDy = _glassDy;
+    final oldW = _glassW;
+    final oldH = _glassH;
     _measureGeometry();
+    final geometryChanged = oldDx != _glassDx ||
+        oldDy != _glassDy ||
+        oldW != _glassW ||
+        oldH != _glassH;
+    final scrollChanged =
+        DropletAmbience.scrollOffset.value != _lastWrittenScroll;
+    // 几何与 uniform 输入未变且非拖拽时不再满帧重写 uniform + setState
+    if (!geometryChanged &&
+        !scrollChanged &&
+        !DropletAmbience.isDragging.value) {
+      return;
+    }
     final shader = _shader;
-    if (shader != null) _writeUniforms(shader);
+    if (shader != null) {
+      _writeUniforms(shader);
+      _lastWrittenScroll = DropletAmbience.scrollOffset.value;
+      _cachedShaderFilter = _makeShaderFilter(shader);
+    }
     setState(() {});
   }
 
@@ -434,13 +508,14 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     final shader = _shader;
     if (widget.degraded ||
         shader == null ||
+        !_shaderFilterUsable ||
+        _cachedShaderFilter == null ||
         !ui.ImageFilter.isShaderFilterSupported) {
       if (!_kCapabilityWarned &&
           shader != null &&
           !ui.ImageFilter.isShaderFilterSupported) {
         _kCapabilityWarned = true;
-        debugPrint(
-            '[liquid_droplet_glass] ImageFilter.shader unsupported, '
+        debugPrint('[liquid_droplet_glass] ImageFilter.shader unsupported, '
             'falling back to blur');
       }
       return ClipRRect(
@@ -461,23 +536,41 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          Positioned.fill(
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(
-                  sigmaX: widget.blurSigma, sigmaY: widget.blurSigma),
-              child: const SizedBox.expand(),
+          if (widget.blurSigma > 0.05)
+            Positioned.fill(
+              child: BackdropFilter(
+                filter: _blurFilter(widget.blurSigma),
+                child: const SizedBox.expand(),
+              ),
             ),
-          ),
+          // uSnapOn=1（snapshotImage 有效）时 shader 的 tapRGB 全部改读
+          // 采样器 3 的 uSnapTex、不读 uImage：换非 backdrop 的 ImageFiltered
+          //（内部 ImageFilterLayer）避免物化实时背景；uSnapOn=0 水滴透镜
+          // 仍保留真 BackdropFilter 保证实时背景折射
           Positioned.fill(
-            child: BackdropFilter(
-              filter: ui.ImageFilter.shader(shader),
-              child: const SizedBox.expand(),
-            ),
+            child: _imageAlive(widget.snapshotImage)
+                ? ImageFiltered(
+                    imageFilter: _cachedShaderFilter!,
+                    child: const SizedBox.expand(),
+                  )
+                : BackdropFilter(
+                    filter: _cachedShaderFilter!,
+                    child: const SizedBox.expand(),
+                  ),
           ),
           widget.child,
         ],
       ),
     );
+  }
+
+  ui.ImageFilter _blurFilter(double sigma) {
+    final cached = _cachedBlurFilter;
+    if (cached != null && _cachedBlurSigma == sigma) return cached;
+    final next = _downscaledBlur(sigma, 2);
+    _cachedBlurFilter = next;
+    _cachedBlurSigma = sigma;
+    return next;
   }
 }
 
