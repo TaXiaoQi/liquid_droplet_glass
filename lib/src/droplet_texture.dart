@@ -57,7 +57,11 @@ ui.Image? get samplerPlaceholder => _placeholder;
 /// 保证场景树最新、addToScene 无条件执行（空场景 toImageSync 产出全
 /// 黑帧）、帧末 dispose scene
 ui.Image? captureBoundarySync(RenderRepaintBoundary box, double dpr) {
-  final layer = box.debugLayer;
+  // 必须用 layer 而非 debugLayer：debugLayer 只在 assert 内赋值，
+  // release/profile 恒 null（框架 object.dart debugLayer 实现），走这里
+  // 的抓帧在正式包全灭、水滴整体消失（2026/12/25 release 排查实证）
+  // ignore: invalid_use_of_protected_member
+  final layer = box.layer;
   if (layer is! OffsetLayer || !box.attached) return null;
   final w = (box.size.width * dpr).round();
   final h = (box.size.height * dpr).round();
