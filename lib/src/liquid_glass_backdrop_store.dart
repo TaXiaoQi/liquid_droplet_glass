@@ -49,8 +49,11 @@ class LiquidGlassBackdropStore {
   /// 宿主在滚动/切页/抓帧更新时调用：去抖后**再延迟 2 帧**待转场与重绘落定再抓，
   /// 避免抓到转场中途的半成品/黑底。静止状态零后台抓取。
   void scheduleRefresh({bool force = false}) {
-    _debounce?.cancel();
-    _debounce = Timer(Duration(milliseconds: force ? 16 : 100), () {
+    if (force) _debounce?.cancel();
+    // 非强制刷新若已有等待中的定时器不重复取消：连续滚动事件不会把去抖
+    // 无限顺延，保证滚动中底图也能按节流刷新，松手后再补一帧落定
+    if (!force && _debounce?.isActive == true) return;
+    _debounce = Timer(Duration(milliseconds: force ? 16 : 110), () {
       unawaited(_captureOnce(force: force));
     });
   }
@@ -99,7 +102,9 @@ class LiquidGlassBackdropStore {
       final canvas = Canvas(rec);
       final dstRect = ui.Rect.fromLTWH(0, 0, dw.toDouble(), dh.toDouble());
       final srcRect = ui.Rect.fromLTWH(0, 0, sharp.width.toDouble(), sharp.height.toDouble());
-      final lp = Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16);
+      // 轻霜模糊：半分辨率画布 sigma 2.4（约 4.8 物理 px ≈ 1.7dp）——保留
+      // 边缘折射弯折所需的细节，避免重模糊把液态玻璃糊成奶白雾面
+      final lp = Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 2.4, sigmaY: 2.4);
       canvas.saveLayer(dstRect, lp);
       canvas.drawImageRect(sharp, srcRect, dstRect, Paint()..filterQuality = FilterQuality.high);
       canvas.restore();

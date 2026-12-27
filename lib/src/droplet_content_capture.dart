@@ -213,3 +213,67 @@ class RenderDropletHoleClip extends RenderProxyBox {
     );
   }
 }
+
+
+/// 仅裁剪绘制、不裁剪命中的自定义形状孔裁剪容器：真实子内容在水滴透镜内
+/// 让位 shader 重画图标（paint 裁剪），但命中测试保持完整（避免点击穿透）。
+class PaintOnlyHoleClip extends SingleChildRenderObjectWidget {
+  const PaintOnlyHoleClip({super.key, required this.clipper, super.child});
+
+  final CustomClipper<Path> clipper;
+
+  @override
+  RenderObject createRenderObject(BuildContext context) =>
+      RenderPaintOnlyHoleClip(clipper);
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    covariant RenderPaintOnlyHoleClip renderObject,
+  ) {
+    renderObject.clipper = clipper;
+  }
+}
+
+class RenderPaintOnlyHoleClip extends RenderProxyBox {
+  RenderPaintOnlyHoleClip(this._clipper);
+
+  CustomClipper<Path> _clipper;
+
+  set clipper(CustomClipper<Path> value) {
+    if (identical(_clipper, value)) return;
+    if (attached) _clipper.removeListener(_markNeedsPaint);
+    _clipper = value;
+    if (attached) _clipper.addListener(_markNeedsPaint);
+    _markNeedsPaint();
+  }
+
+  void _markNeedsPaint() {
+    if (attached) markNeedsPaint();
+  }
+
+  @override
+  void attach(PipelineOwner owner) {
+    super.attach(owner);
+    _clipper.addListener(_markNeedsPaint);
+  }
+
+  @override
+  void detach() {
+    _clipper.removeListener(_markNeedsPaint);
+    super.detach();
+  }
+
+  @override
+  void paint(PaintingContext context, Offset offset) {
+    if (child == null) return;
+    context.pushClipPath(
+      needsCompositing,
+      offset,
+      Offset.zero & size,
+      _clipper.getClip(size),
+      super.paint,
+      clipBehavior: Clip.antiAlias,
+    );
+  }
+}

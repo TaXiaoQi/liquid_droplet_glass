@@ -20,6 +20,9 @@ Widget liquidGlassShell(
 }) {
   final isDark = Theme.of(context).brightness == Brightness.dark;
   return CustomPaint(
+    // 玻璃外柔光投影画在子内容背后（快照采样路径不采 uImage，不会被投影染黑），
+    // 让浅色背景上的玻璃胶囊也有清晰悬浮轮廓而不靠加重底色提存在感
+    painter: _LiquidGlassAmbientShadowPainter(isDark: isDark, radius: radius),
     foregroundPainter: _LiquidGlassRimPainter(
       isDark: isDark,
       radius: radius,
@@ -27,6 +30,33 @@ Widget liquidGlassShell(
     ),
     child: child,
   );
+}
+
+class _LiquidGlassAmbientShadowPainter extends CustomPainter {
+  _LiquidGlassAmbientShadowPainter({required this.isDark, required this.radius});
+
+  final bool isDark;
+  final double radius;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final outer = Offset.zero & size;
+    if (outer.shortestSide <= 0) return;
+    final p = appSquirclePath(outer, radius.clamp(0.0, outer.shortestSide / 2));
+    canvas.save();
+    canvas.translate(0, isDark ? 5 : 5);
+    canvas.drawPath(
+      p,
+      Paint()
+        ..color = Colors.black.withValues(alpha: isDark ? 0.32 : 0.065)
+        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 11),
+    );
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(_LiquidGlassAmbientShadowPainter old) =>
+      old.isDark != isDark || old.radius != radius;
 }
 
 class _LiquidGlassRimPainter extends CustomPainter {
@@ -122,10 +152,10 @@ class _LiquidGlassRimPainter extends CustomPainter {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              white.withValues(alpha: 0.42),
-              white.withValues(alpha: 0.10),
-              black.withValues(alpha: 0.03),
-              black.withValues(alpha: 0.18),
+              white.withValues(alpha: 0.58),
+              white.withValues(alpha: 0.16),
+              black.withValues(alpha: 0.04),
+              black.withValues(alpha: 0.22),
             ],
           ).createShader(outer);
     canvas.drawPath(rr, paint);

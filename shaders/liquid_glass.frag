@@ -192,8 +192,8 @@ vec3 glassFace(vec2 uv) {
     vec3 cs = tapRGB(clamp(uDropletCenter, mn, mx));
     float cl = dot(cs, vec3(0.2126, 0.7152, 0.0722));
     vec3 tint = mix(vec3(1.0), vec3(0.0), smoothstep(0.45, 0.55, cl));
-    float ta = 0.10 * (1.0 - pressed);
-    return s * (1.0 - ta - 0.03 * pressed) + tint * ta;
+    float ta = 0.035 * (1.0 - pressed);
+    return s * (1.0 - ta - 0.015 * pressed) + tint * ta;
   }
   return s * (1.0 - uBackgroundColor.a) + uBackgroundColor.rgb;
 }

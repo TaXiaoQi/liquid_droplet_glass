@@ -445,7 +445,9 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     final st = LiquidGlassBackdropStore.instance;
     final stImg = st.image;
     if (stImg == null) return;
-    // 绑定纹理独立执行，绝不被 uniform 槽位异常阻断
+    // 水滴透镜同样采纯内容 store（dropletPageCaptureKey 不含底栏图标文字）：
+    // 避免宿主 snapshotImage 里已烘图标与 compositeIcon 叠加成重影；水滴内
+    // uPageOn 置 0 统一走 glassFace（轻模糊+微反色），图标只由 uIconTex 画一次。
     try {
       shader.setImageSampler(3, stImg);
     } catch (e) {
@@ -460,21 +462,11 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       52: st.extentPx.height,
       53: 0.0,
       54: 0.0,
+      if (widget.droplet) 37: 0.0,
     };
     vals.forEach((idx, v) {
       try { shader.setFloat(idx, v); } catch (e) { debugPrint('[liquid_droplet_glass] slot $idx err: $e'); }
     });
-    if (widget.droplet) {
-      // 关闭反色 10% 黑 tint（亮底上会把均匀背景压成灰圆饼），改 6% 白雾清透玻璃面
-      try {
-        shader
-          ..setFloat(35, 0.0)
-          ..setFloat(6, 0.06)
-          ..setFloat(7, 0.06)
-          ..setFloat(8, 0.06)
-          ..setFloat(9, 0.06);
-      } catch (_) {}
-    }
   }
 
   @override

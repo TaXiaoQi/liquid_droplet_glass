@@ -126,6 +126,9 @@ extension RenderLiquidBackingPart2 on RenderLiquidBacking {
     // 快照分支不读它
     final ContainerLayer? shaderLayer;
     if (useShader || snapshotMode) {
+      // store 预模糊快照路径下，面板白雾 tint 做轻微可读性补偿：保持折射穿透
+      // 占比足够（>45%），同时保证深色封面滚到搜索框下方时深灰提示文字仍可读
+      final effA = storeMode ? (a * 1.3 + 0.04).clamp(0.0, 0.65) : a;
       _shader
         // 全屏物理尺寸用真实视图 dpr（backdrop 纹理的真实分辨率）
         ..setFloat(0, screen.width * _viewDpr)
@@ -134,10 +137,10 @@ extension RenderLiquidBackingPart2 on RenderLiquidBacking {
         ..setFloat(3, refractPx * boot)
         ..setFloat(4, _chroma)
         ..setFloat(5, 0.0)
-        ..setFloat(6, bg.r * a * boot)
-        ..setFloat(7, bg.g * a * boot)
-        ..setFloat(8, bg.b * a * boot)
-        ..setFloat(9, a * boot)
+        ..setFloat(6, bg.r * effA * boot)
+        ..setFloat(7, bg.g * effA * boot)
+        ..setFloat(8, bg.b * effA * boot)
+        ..setFloat(9, effA * boot)
         ..setFloat(10, _specular * boot)
         ..setFloat(11, effRadius * dpr)
         ..setFloat(12, glassOrigin.dx)
