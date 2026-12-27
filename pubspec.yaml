@@ -1,11 +1,11 @@
 name: liquid_droplet_glass
 description: >-
-  iOS 26/27 / macOS 26 Liquid Glass style droplet indicator for Flutter:
-  lens magnification + edge-band refraction + spectral chromatic
-  dispersion + captured content 1:1 compositing + brightness-adaptive
-  tint inversion, driven by a fragment shader over ImageFilter.shader.
-version: 0.1.0
+  Liquid Glass surfaces (LiquidGlassPanel) and droplet indicators for Flutter:
+  refraction, edge highlights, backdrop blur, chromatic dispersion, droplet lens,
+  overlay host and tab-bar droplet effects powered by a single fragment shader.
+version: 0.2.0
 publish_to: none
+repository: https://github.com/TaXiaoQi/liquid_droplet_glass
 
 environment:
   sdk: ">=3.5.0 <4.0.0"
@@ -14,8 +14,13 @@ environment:
 dependencies:
   flutter:
     sdk: flutter
+  vector_math: ^2.1.4
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
 
 flutter:
   uses-material-design: true
-  assets:
-    - shaders/xianyu_liquid.frag
+  shaders:
+    - shaders/liquid_glass.frag

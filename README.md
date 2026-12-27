@@ -1,98 +1,146 @@
 # liquid_droplet_glass
 
-iOS 26/27 · macOS 26 Liquid Glass 风格的**水滴指示器**效果库（Flutter）。
+自包含的 Flutter Liquid Glass 公开库（v0.2.0）：**同一套底层渲染器、同一个 fragment shader** 同时驱动通用液态玻璃面板/胶囊/卡片与水滴指示器透镜。无需宿主注入 shader，也不依赖任何宿主业务代码。
 
-pub.dev 现有的液态玻璃包（`liquid_glass_widgets` / `flutter_liquid_glass` /
-`glass_widget` 等）只提供玻璃容器、折射面板、morph 形变——**没有**水滴
-指示器这一形态。本库补齐的就是这一块：
+## 公开组件与职责
 
-- 透镜全表面放大折射（凸透镜深度随按压/速度渐强）
-- 边带折射（band 10→30dp 随按压，栏缘穿过水滴中部被大幅弯折）
-- 7 谱色散 + 缘外溢月牙带（彩虹只画水滴超出栏缘的部分）
-- 栏内容捕获纹理 1:1 原位合成（透镜内图标/文字恒清晰，永不糊）
-- tint 按折射内容亮度动态反色（亮背景黑 10% / 暗背景白 10%，纯色白底
-  上白水滴不再隐形）
-- rim 高光描边（中央辉光 + 顶部透光 + 按压内阴影环）
-- 拖拽跟手：位置弹簧 420/25.4、形变弹簧 620/22.9、拉伸 0.40 / 纵向补偿
-  0.54；拖动换页直跟手指、松手吸附最近档并欠阻尼回弹；甩动取下一档
-
-## 架构
-
-```
-shaders/xianyu_liquid.frag     # 唯一效果资产（uniform 槽 0-45）
-lib/src/
-├── droplet_live_surface.dart  # LiquidGlassSurface：双层 BackdropFilter
-│                              # （blur + ImageFilter.shader）+ uniform 写入
-│                              # + 能力降级链（shader 不支持/加载失败 → 磨砂）
-├── droplet_lens.dart          # LiquidDropletLens：水滴透镜公共渲染入口
-│                              # （depth=0 静息 / >0 按压放大，同一管线）
-├── droplet_edge_painter.dart  # DropletEdgePainter：rim 高光描边
-├── droplet_content_capture.dart # DropletContentCapture（几何稳定门+
-│                              # 120ms 节流 toImage）/ DropletHoleClip
-├── droplet_tab_indicator.dart # LiquidDropletTabIndicator（交互层）
-│                              # + DropletTabBarPill（开箱组合件）
-└── droplet_ambience.dart      # DropletAmbience：宿主滚动/拖拽/转场
-                               # 信号注入点（空闲冻结+滚动唤醒的节流）
-```
+| API | 说明 |
+| --- | --- |
+| `LiquidGlassPanel` | 通用液态玻璃面板/胶囊/卡片组件：背景折射、色散、边缘高光、背景模糊，连续曲率（squircle）裁剪子内容；支持纯参数传入 chrome/转场缓存帧与交叉淡变。 |
+| `LiquidGlassSurface` | 水滴/mini 条/悬浮玻璃基元（原有构造参数全部向后兼容），`droplet: true` 时驱动水滴透镜分支；内部与 `LiquidGlassPanel` 共用 `RenderLiquidGlass`。 |
+| `RenderLiquidGlass` / `LiquidGlassRenderBox` | 公开库唯一的液态玻璃底层 `RenderObject` 及其轻量 Widget 封装：集中管理 uniform 槽位（0..54）、sampler 槽位（0 `uImage`、1 `uIconTex`、2 `uPageTex`、3 `uSnapTex`）、模糊层与 shader 层。 |
+| `GlassDropletLens` | 面板内嵌水滴透镜参数（圆心、半径、depth、band、refract、chroma、图标纹理与图标矩形）。 |
+| `LiquidDropletLens` / `DropletOverlayHost` / `LiquidDropletTabIndicator` | 原水滴指示器透镜、悬浮层宿主与标签栏水滴指示器 API，行为保持不变。 |
+| `liquidGlassShell` | 纯前景 rim 精修壳（顶部泛光、左上高光弧、纵向渐变 rim 描边），作为内容之上的前景 CustomPaint 图层，不遮挡背景采样。 |
+| `liquidGlassOverrideProgramFuture` | 可选外部覆盖（默认 `null`）。保留向后兼容；不设置时库自动懒加载内置 shader 单例。 |
 
 ## 快速开始
 
+通用面板 / 胶囊 / 卡片：
+
 ```dart
-// 开箱即用（TabController 驱动）
-DropletTabBarPill(
-  controller: _tabController,
-  tabs: const [Tab(text: '音乐'), Tab(text: '视频'), Tab(text: '直播')],
+LiquidGlassPanel(
+  radius: 28,
+  refract: 12,
+  chroma: 0.2,
+  blurSigma: 12,
+  backgroundColor: const Color(0x18FFFFFF),
+  specular: 0.2,
+  edgeAmount: 16,
+  // 业务预算降级可传 solidOnly: true；转场静默可传 transientStaticMode / skipLiveBlur
+  child: const Padding(
+    padding: EdgeInsets.all(16),
+    child: Text('Liquid Glass'),
+  ),
 )
 ```
 
-自定义宿主（已有玻璃 pill / 底栏）：
+面板内嵌水滴透镜（如底栏选中项放大）：
 
 ```dart
+LiquidGlassPanel(
+  radius: 32,
+  blurSigma: 10,
+  dropletLens: GlassDropletLens(
+    center: lensCenter,
+    radius: 30,
+    depth: 0.6,
+    band: 10,
+    refract: 14,
+    chroma: 0.4,
+    iconImage: tabRowImage,
+    iconOrigin: tabRowOrigin,
+    iconSize: tabRowSize,
+  ),
+  child: tabBarRow,
+)
+```
+
+原水滴透镜 / 悬浮层 / 标签栏指示器（也可直接用开箱组合件 `DropletTabBarPill`）：
+
+```dart
+// 1) 开箱即用 Tab 水滴指示器组合件（TabController 驱动）
+DropletTabBarPill(
+  controller: tabController,
+  tabs: const [Tab(text: '音乐'), Tab(text: '视频'), Tab(text: '直播')],
+)
+
+// 2) 自定义底栏内嵌 LiquidDropletTabIndicator（channel 为 null 时树内渲染；
+//    传 topTabDropletChannel 时在顶层挂 DropletOverlayHost 做跨边界放大）
 Stack(
   children: [
-    DropletHoleClip(
-      rect: _dropletRect,
-      child: RepaintBoundary(key: _contentKey, child: myTabBar),
-    ),
+    RepaintBoundary(key: contentKey, child: tabBarRow),
     Positioned.fill(
       child: LiquidDropletTabIndicator(
-        controller: _tabController,
+        controller: tabController,
         barHeight: 48,
-        contentCaptureKey: _contentKey,
-        dropletRectOut: _dropletRect,
+        contentCaptureKey: contentKey,
+        dropletRectOut: dropletRect,
       ),
     ),
   ],
 )
-```
 
-裸渲染入口（自有管线项目）：
+// 3) 顶层悬浮水滴宿主：消费 channel 中的快照与栏内容纹理
+DropletOverlayHost(channel: topTabDropletChannel)
 
-```dart
+// 4) 裸水滴透镜渲染入口（自有管线/自定义捕捉纹理时直接使用）
 LiquidDropletLens(
-  radius: 28, press: press, depth: mf,
-  band: d * (10 + 20 * mf) / 56,
-  refract: d * 14 / 56 * 1.25,
-  chroma: 0.5, isDark: isDark,
-  iconImage: capturedTexture?.image, ...
+  radius: 28,
+  press: pressAnimation, // 0..1
+  depth: depthAnim,      // 0=静息，>0 按压透镜放大深度
+  band: 12,
+  refract: 14,
+  chroma: 0.5,
+  isDark: isDark,
+  iconImage: capturedTexture?.image,
+  iconOrigin: capturedTexture?.rect.topLeft ?? Offset.zero,
+  iconSize: capturedTexture?.rect.size ?? Size.zero,
 )
 ```
 
-## 宿主接线（可选）
+水滴特性：透镜全表面放大折射、边带折射（随按压 10→30dp）、7 谱色散与缘外溢月牙带、栏内容纹理 1:1 原位合成（图标文字恒清晰）、tint 亮度自适应反色、rim 高光与弹簧拖拽跟手（位置 420/25.4、形变 620/22.9）。
 
-把 app 全局信号喂给 `DropletAmbience` 以启用空闲冻结/滚动唤醒节流：
+可选前景高光壳：
 
 ```dart
-myScrollController.addListener(() {
-  DropletAmbience.scrollOffset.value = myScrollController.offset;
-  DropletAmbience.scrollTick.value++;
-});
+liquidGlassShell(
+  context,
+  radius: 28,
+  child: LiquidGlassPanel(radius: 28, child: content),
+)
 ```
 
-不接也能跑，只是波动相位不刷新（几何/折射仍随宿主 rebuild 刷新）。
+## Shader 单源与自动加载
 
-## 平台要求
+- 唯一 shader 源：`shaders/liquid_glass.frag`（原 `xianyu_liquid.frag` 已中性化重命名，uniform 槽位 0..54 与 sampler 顺序未变）。
+- 在 `pubspec.yaml` 中通过 **`flutter.shaders`** 声明：
 
-- Flutter ≥ 3.24，引擎支持 `ImageFilter.shader`（Impeller；不支持的
-  环境自动降级为磨砂 blur + tint）
-- 纹理捕获用 `RenderRepaintBoundary.toImage`，无额外原生依赖
+  ```yaml
+  flutter:
+    shaders:
+      - shaders/liquid_glass.frag
+  ```
+
+  Flutter 构建管线会用 `impellerc` 将该 GLSL 编译为 IPLR 二进制；仅放进 `flutter.assets` 会原样拷贝未编译 GLSL，导致 `FragmentProgram.fromAsset` 报 `Payload does not have valid identifier`。
+- 宿主侧加载的精确资产 key 为：
+
+  `packages/liquid_droplet_glass/shaders/liquid_glass.frag`
+
+- `loadLiquidGlassProgram()` 维护懒加载单例 `Future<ui.FragmentProgram>`，所有玻璃组件共享同一个 `FragmentProgram`，每个组件只创建独立 `FragmentShader` 实例。若外部设置了 `liquidGlassOverrideProgramFuture`，优先使用该覆盖 Future。
+
+## 性能与兼容性设计
+
+- **零常驻空转 Ticker**：`LiquidGlassPanel` 与统一 `RenderObject` 不创建常驻动画；`LiquidGlassSurface` 仅监听 `DropletAmbience.scrollTick` 并用 `TickerMode` 门控，隐藏（400ms 未绘制）实例不被全局滚动信号唤醒重绘。
+- **ImageFilter 缓存**：shader filter 与降采样模糊 filter 均按参数缓存复用；`blurSigma <= 0.05`、`skipBlur` 或 `solidOnly` 时不 push 模糊 `BackdropFilterLayer`（显式 2x downscale 矩阵降采样模糊）。
+- **纹理兜底**：sampler 0 由引擎绑定；sampler 1/2/3 永远绑定非空纹理（缺失时使用共享 1×1 占位图 `ensureSamplerPlaceholder()`），杜绝 Impeller `missing a sampler uniform`。
+- **快照非 backdrop**：`snapshotImage` 有效且非 `solidOnly` 时，`uSnapOn=1`，shader 通过非 backdrop 的 `ImageFilterLayer` 绘制，不物化实时 backdrop；chrome 静态缓存帧直接 `drawImageRect` 裁剪并与实时层交叉淡变。
+- **环境容错**：非 Impeller / 不支持 `ImageFilter.shader` 的环境下，`LiquidGlassSurface` 回退单层 `BackdropFilter` 磨砂，面板回退安全 tint；`ImageFilter.shader` 抛 `UnsupportedError` 时被捕获降级，不产生未捕获异常。
+
+## 测试
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+```
