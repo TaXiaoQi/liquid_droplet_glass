@@ -465,7 +465,15 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       try { shader.setFloat(idx, v); } catch (e) { debugPrint('[liquid_droplet_glass] slot $idx err: $e'); }
     });
     if (widget.droplet) {
-      try { shader.setFloat(37, 0.0); } catch (_) {}
+      // 关闭反色 10% 黑 tint（亮底上会把均匀背景压成灰圆饼），改 6% 白雾清透玻璃面
+      try {
+        shader
+          ..setFloat(35, 0.0)
+          ..setFloat(6, 0.06)
+          ..setFloat(7, 0.06)
+          ..setFloat(8, 0.06)
+          ..setFloat(9, 0.06);
+      } catch (_) {}
     }
   }
 

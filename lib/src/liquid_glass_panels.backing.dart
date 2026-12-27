@@ -167,7 +167,14 @@ class RenderLiquidBacking extends RenderBox {
        _frozenChromeRegion = frozenChromeRegion,
        _devicePixelRatio = dpr,
        _viewDpr = viewDpr,
-       _frozenDpr = frozenDpr;
+       _frozenDpr = frozenDpr {
+    // store 底图换新版后必须强制重绘，否则 retained shader 层一直绑旧快照纹理
+    LiquidGlassBackdropStore.instance.version.addListener(_onStoreVersionChange);
+  }
+
+  void _onStoreVersionChange() {
+    if (attached) markNeedsPaint();
+  }
 
   ui.FragmentShader _shader;
 
@@ -345,6 +352,7 @@ class RenderLiquidBacking extends RenderBox {
 
   @override
   void dispose() {
+    LiquidGlassBackdropStore.instance.version.removeListener(_onStoreVersionChange);
     _blurHandle.layer?.filter = ui.ImageFilter.blur(sigmaX: 0, sigmaY: 0);
     _shaderHandle.layer?.filter = ui.ImageFilter.blur(sigmaX: 0, sigmaY: 0);
     _snapShaderHandle.layer?.imageFilter = ui.ImageFilter.blur(

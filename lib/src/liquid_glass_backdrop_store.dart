@@ -99,7 +99,7 @@ class LiquidGlassBackdropStore {
       final canvas = Canvas(rec);
       final dstRect = ui.Rect.fromLTWH(0, 0, dw.toDouble(), dh.toDouble());
       final srcRect = ui.Rect.fromLTWH(0, 0, sharp.width.toDouble(), sharp.height.toDouble());
-      final lp = Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 8, sigmaY: 8);
+      final lp = Paint()..imageFilter = ui.ImageFilter.blur(sigmaX: 16, sigmaY: 16);
       canvas.saveLayer(dstRect, lp);
       canvas.drawImageRect(sharp, srcRect, dstRect, Paint()..filterQuality = FilterQuality.high);
       canvas.restore();

@@ -215,12 +215,18 @@ extension RenderLiquidBackingPart2 on RenderLiquidBacking {
         _shader.setImageSampler(3, snapTex);
       }
       if (storeImg != null) {
+        // 提高通透度：store 模式下浅色 tint alpha 降到 ~0.16，82% 以上背景直接透过玻璃
+        final tAlpha = a * 0.4;
         shader
           ..setFloat(47, 1.0)
           ..setFloat(48, LiquidGlassBackdropStore.instance.originPx.dx)
           ..setFloat(49, LiquidGlassBackdropStore.instance.originPx.dy)
           ..setFloat(51, LiquidGlassBackdropStore.instance.extentPx.width)
           ..setFloat(52, LiquidGlassBackdropStore.instance.extentPx.height)
+          ..setFloat(6, bg.r * tAlpha)
+          ..setFloat(7, bg.g * tAlpha)
+          ..setFloat(8, bg.b * tAlpha)
+          ..setFloat(9, tAlpha)
           ..setFloat(37, 0.0);
         shader.setImageSampler(3, storeImg);
       }
