@@ -42,11 +42,19 @@ class LiquidDropletTabIndicator extends StatefulWidget {
     this.dropletRectOut,
     this.accentColor,
     this.captureSettleGate = Duration.zero,
+    this.standaloneOverlay = false,
   });
 
   final TabController controller;
 
   final double barHeight;
+
+  /// true = 每个指示器拥有独立顶层 Overlay 水滴宿主（内部 DropletOverlayHost
+  /// + LiquidDropletLens，与悬浮底栏同一管线）：静息也挂顶层水滴并实时用
+  /// compositeIcon 按水滴位置动态重上色标签，按压/拖拽同透镜连续放大。支持
+  /// 同一页多个分段胶囊同时挂载而互不抢占通道；页面被覆盖/切后台自动隐藏。
+  /// 需要把通道传给宿主孔裁剪（建议搭配 DropletHoleClipper(snapshot: channel.snapshot)）。
+  final bool standaloneOverlay;
 
   /// 顶层水滴通道（全功能模式开关）：非 null 时按压/拖拽液态逐帧发布
   /// 快照+栏内容纹理，应用顶层 DropletOverlayHost 渲染放大水滴；null
@@ -71,6 +79,16 @@ class LiquidDropletTabIndicator extends StatefulWidget {
   @override
   State<LiquidDropletTabIndicator> createState() =>
       _LiquidDropletTabIndicatorState();
+}
+
+double flightBloomFor(double pos, double animV, double animVel) {
+  if ((animV - pos).abs() < 0.004 && animVel.abs() < 0.05) return 0.0;
+  return math.sin(math.pi * (pos - pos.floorToDouble())).abs().clamp(0.0, 1.0);
+}
+
+double dragMotionFraction(bool dragging, double dragVel, double animVel, double tabW) {
+  final vel = dragging ? dragVel : animVel;
+  return dropletVelocityMf(vel.abs() * tabW);
 }
 
 class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
@@ -118,6 +136,46 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
   bool _publishedLiquid = false;
   final GlobalKey _boxKey = GlobalKey();
 
+  // standaloneOverlay 顶层水滴宿主状态
+  OverlayEntry? _overlayEntry;
+  bool _overlayInserting = false;
+  final ValueNotifier<bool> _overlayHidden = ValueNotifier<bool>(false);
+
+  void _ensureStandaloneOverlay() {
+    if (!widget.standaloneOverlay || _overlayEntry != null || _overlayInserting) return;
+    final channel = widget.channel;
+    if (channel == null) return;
+    _overlayInserting = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _overlayInserting = false;
+      if (!mounted || _overlayEntry != null) return;
+      final overlay = Overlay.maybeOf(context, rootOverlay: true) ?? Overlay.maybeOf(context);
+      if (overlay == null) return;
+      final entry = OverlayEntry(builder: (ctx) {
+        return ValueListenableBuilder<bool>(
+          valueListenable: _overlayHidden,
+          builder: (_, hidden, __) => DropletOverlayHost(
+            channel: channel,
+            hidden: hidden,
+            hiddenOpacity: 0.0,
+            requireBarTextureAtRest: true,
+          ),
+        );
+      });
+      _overlayEntry = entry;
+      overlay.insert(entry);
+    });
+  }
+
+  void _removeStandaloneOverlay() {
+    final entry = _overlayEntry;
+    _overlayEntry = null;
+    if (entry != null) {
+      entry.remove();
+      entry.dispose();
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -141,11 +199,16 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
 
   @override
   void dispose() {
+    _removeStandaloneOverlay();
     widget.controller.animation!.removeListener(_onAnim);
     _tickerC?.dispose();
     _cap?.dispose();
-    // 液态中卸载（页面 pop）：帧末清顶层快照，防顶层残影（库内通道
-    // 统一生命周期口——dispose 可能发生在锁定树窗口，帧末写入同底栏）
+    // 注意：_overlayHidden 不立即 dispose——OverlayEntry.remove() 在下一帧
+    // Overlay 重排时才卸载内部 ValueListenableBuilder，立即 dispose 会让其
+    // unmount 时 removeListener 抛 used after disposed。entry 已 remove，
+    // ValueNotifier 随 GC 回收即可。
+    // dispose 可能处于锁树窗口：所有 ValueNotifier 清空一律推迟到帧末且
+    // 由 clearSnapshotDeferred 内的 _disposed 守卫短路已释放通道。
     widget.channel?.clearSnapshotDeferred();
     super.dispose();
   }
@@ -351,10 +414,7 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
           final isDark = Theme.of(context).brightness == Brightness.dark;
           // 液态透镜参数（底栏 _SlidingNavBottom 同配方）：depth=按压+速度
           // 分量（mf），band 10→30dp 随按压、refract 14/56×1.25 恒定全强度
-          final velPx = (_dragActive ? _dragVel : _animVel).abs() * tabW;
-          final dragMf = dropletVelocityMf(velPx);
-          final mf = math.max(_press, dragMf);
-          final tex = _cap?.texture;
+
           // 内容捕获（公共类）：按压/拖拽变形中跳过（歪纹理防烘焙）
           final capKey = widget.contentCaptureKey;
           if (capKey != null) {
@@ -381,11 +441,111 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
               settleGate: widget.captureSettleGate,
             );
           }
-          // 水滴胶囊矩形逐帧输出（孔裁剪消费）：本地坐标与 Positioned 同源；
-          // 液态期间孔跟顶层放大 rect（真实标签在放大水滴内让位捕获纹理）。
-          // 开孔只在顶层液态透镜渲染期间打开（真实标签让位捕获纹理防双影）；
-          // 静息态下面覆盖在真实标签之上的是纯透明高光/轻 tint 环（不裁孔、
-          // 不嵌套 BackdropFilter 画灰饼），真实 TabBar 标签恒清晰可读。
+          // 悬浮底栏 1:1 同源配方：静息/液态同一连续 stadium 胶囊几何，不跳变
+          final double effPress = math.max(
+            _press,
+            flightBloomFor(_pos, _animV, _animVel),
+          );
+          final double velPxD = (_dragActive ? _dragVel : _animVel).abs() * tabW;
+          final double dragMfLocal = dropletVelocityMf(velPxD);
+          final double mfVal = math.max(effPress, dragMfLocal);
+          final bool dropletOn = _dragActive ||
+              _press > 0.005 ||
+              dragMfLocal > 0.005 ||
+              flightBloomFor(_pos, _animV, _animVel) > 0.005;
+          double kOverlay = 1.0 +
+              dragMfLocal * kDropletVelocityGain +
+              effPress * kDropletPressGain;
+          kOverlay = math.min(kOverlay, kDropletPressCap);
+          final double stretchX = _dragActive ? _defX.x : 0.0;
+          final double stretchY = _dragActive ? _defY.x : 0.0;
+          final double sxB = kOverlay * (1.0 + stretchX);
+          final double syB = kOverlay * (1.0 + stretchY);
+          final double wOverlay = (tabW - 8) * sxB;
+          final double hOverlay = dropH * (1.0 + (syB - 1.0) * kDropletBulge);
+          double cxOverlay = _pos * tabW + tabW / 2;
+          final double wallLo = wOverlay / 2;
+          final double wallHi = tabCount * tabW - wOverlay / 2;
+          if (wallHi >= wallLo) cxOverlay = cxOverlay.clamp(wallLo, wallHi);
+
+          if (widget.standaloneOverlay) {
+            _ensureStandaloneOverlay();
+            final activeVisible = TickerMode.valuesOf(context).enabled &&
+                (ModalRoute.of(context)?.isCurrent ?? true);
+            // 纹理捕获：静息与松手后持续保持新鲜（标签 alpha 供 compositeIcon 重着色）
+            _cap!.schedule(
+              context: context,
+              busy: _pressTarget || _dragActive,
+              settleGate: widget.captureSettleGate,
+            );
+            final ch = widget.channel!;
+            final out = widget.dropletRectOut;
+            if (out != null && out.value != null) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && out.value != null) out.value = null;
+              });
+            }
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (!mounted || ch.disposed) return;
+              _overlayHidden.value = !activeVisible;
+              final b = _boxKey.currentContext?.findRenderObject() as RenderBox?;
+              if (b == null || !b.attached || !b.hasSize) return;
+              final localRect = Rect.fromCenter(
+                center: Offset(cxOverlay, constraints.maxHeight / 2),
+                width: wOverlay,
+                height: hOverlay,
+              );
+              final topLeft = b.localToGlobal(localRect.topLeft);
+              final bottomRight = b.localToGlobal(localRect.bottomRight);
+              final rect = Rect.fromPoints(topLeft, bottomRight);
+              final barTop = b.localToGlobal(Offset.zero).dy;
+              final barHeight =
+                  (b.localToGlobal(Offset(0, b.size.height)).dy - barTop).abs();
+              final visualScale =
+                  hOverlay > 0.5 ? (rect.height / hOverlay).abs() : 1.0;
+              final refractVal =
+                  dropletRefractBase(dropH) * kDropletRefractBoost * visualScale;
+              final bandVal = dropletBand(dropH, mfVal) * visualScale;
+              ch.barTexture.value = _cap?.texture;
+              final prev = ch.snapshot.value;
+              final changed = prev == null ||
+                  prev.rect != rect ||
+                  prev.liquid != dropletOn ||
+                  prev.press != _press ||
+                  prev.radius != rect.shortestSide / 2 ||
+                  prev.refract != refractVal ||
+                  prev.band != bandVal ||
+                  prev.depth != mfVal ||
+                  prev.shear != (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.12 ||
+                  prev.barTop != barTop ||
+                  prev.barHeight != barHeight;
+              if (changed) {
+                ch.snapshot.value = DropletOverlaySnapshot(
+                  rect: rect,
+                  shear: (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.12,
+                  liquid: dropletOn,
+                  radius: rect.shortestSide / 2,
+                  refract: refractVal,
+                  band: bandVal,
+                  chroma: 0.5,
+                  depth: mfVal,
+                  press: _press.clamp(0.0, 1.0),
+                  isDark: isDark,
+                  barTop: barTop,
+                  barHeight: barHeight,
+                );
+              }
+            });
+            // standalone 顶层水滴宿主渲染：树内不再叠任何透镜/灰层，真实点击命中归 TabBar
+            return Stack(
+              key: _boxKey,
+              clipBehavior: Clip.none,
+              children: const [SizedBox.expand()],
+            );
+          }
+
+          // 兼容旧的外部 channel 模式（保留原行为）
+          final mfLegacy = math.max(_press, dropletVelocityMf((_dragActive ? _dragVel : _animVel).abs() * tabW));
           final out = widget.dropletRectOut;
           if (out != null) {
             final holeOn = liquid;
@@ -401,10 +561,6 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
               });
             }
           }
-          // 顶层快照发布/回收（全功能模式，帧末实测，底栏 _syncSnapshot
-          // 同构）：rect 两角同过祖先 paint 变换（FittedBox 样式缩放等），
-          // 与 shader 屏幕物理像素采样坐标系一致。渲染交应用顶层
-          // DropletOverlayHost（库内通用机制），树内透镜停绘防双影
           final channel = widget.channel;
           if (channel != null) {
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -417,30 +573,19 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
                   ro.localToGlobal(liquidRect.bottomRight),
                 );
                 _publishedLiquid = true;
-                // 栏内容纹理进通道（宿主消费）：帧末执行时读取最新捕获，
-                // 旧图替换与释放的时序由写入方保证通道不引用已释放 image
-                //（见 DropletOverlayChannel 所有权注释）
                 channel.barTexture.value = _cap?.texture;
                 channel.snapshot.value = DropletOverlaySnapshot(
                   rect: rect,
                   radius: rect.shortestSide / 2,
-                  // 折射深度：底栏配方 ×kTopDropletRefractBoost（顶栏胶囊
-                  // 四周白边距、原尺寸水滴够不到页面内容，弯折深度须对齐
-                  // 底栏绝对量，pill 边缘线才能在镜缘环带里明显绕行）
-                  refract: dropletRefractBase(dropH) *
-                      kDropletRefractBoost *
-                      kTopDropletRefractBoost,
-                  band: dropletBand(dropH, mf),
+                  refract: dropletRefractBase(dropH) * kDropletRefractBoost * kTopDropletRefractBoost,
+                  band: dropletBand(dropH, mfLegacy),
                   chroma: 0.5,
-                  depth: mf.clamp(0.0, 1.0),
+                  depth: mfLegacy.clamp(0.0, 1.0),
                   press: _press.clamp(0.0, 1.0),
-                  shear:
-                      (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.15,
+                  shear: (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.15,
                   liquid: true,
-                  // pill 内容区（TabBar 捕获 rect）顶缘全局 Y 与高度：透镜
-                  // 「栏带判据」与色散外溢带（gapBand = radius − barHeight/2）
-                  barTop: tex?.rect.top ?? 0,
-                  barHeight: tex?.rect.height ?? widget.barHeight,
+                  barTop: _cap?.texture?.rect.top ?? 0,
+                  barHeight: _cap?.texture?.rect.height ?? widget.barHeight,
                   isDark: isDark,
                 );
               } else if (_publishedLiquid) {
@@ -451,19 +596,8 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
           }
           return Stack(
             key: _boxKey,
-            // 按压胀大允许越出槽位（Stack 默认 hardEdge 会裁掉 Bloom）
             clipBehavior: Clip.none,
             children: [
-              // 全功能模式液态期间树内透镜停绘（渲染已交顶层 overlay，
-              // 防双影）；简单模式无顶层化，树内透镜全程渲染（按压胀大
-              // 走钳 pill 高的树内档）。Listener/GestureDetector 外层保留，
-              // 命中测试不变。
-              // 静息态水滴是画在真实 TabBar 标签之上的半透明玻璃壳：
-              // 不嵌套第二层 shader BackdropFilter（嵌套采 uImage 在部分
-              // 设备上退化成不透明灰饼盖住文字），也不开洞裁掉真实标签——
-              // 只画极轻通透底色 + Bilipai 胶囊表面高光/微影/连续 rim 环。
-              // 按压/拖拽（liquid=true）时切交顶层 DropletOverlayHost 画真
-              // 透镜并同时开孔让位，无缝切换无双影。
               if (!liquid)
                 Positioned(
                   left: _pos * tabW + 4 - (w - (tabW - 8)) / 2,
@@ -498,6 +632,7 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
       ),
     );
   }
+
 }
 
 /// 开箱即用组合件：玻璃胶囊 + [TabBar]（自带指示块置透明、RepaintBoundary

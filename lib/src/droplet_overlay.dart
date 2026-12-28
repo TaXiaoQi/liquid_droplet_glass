@@ -93,8 +93,26 @@ class DropletOverlayChannel {
   /// 各自维护同款 postFrame 样板
   void clearSnapshotDeferred() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      snapshot.value = null;
+      if (!_disposed) {
+        snapshot.value = null;
+        barTexture.value = null;
+      }
     });
+  }
+
+  bool _disposed = false;
+
+  /// 通道是否已释放（外部写入方异步帧末回调写入前据此短路）
+  bool get disposed => _disposed;
+
+  void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    // 直接 dispose ChangeNotifier（内部摘除全部监听器且不 notify），
+    // 绝不在 dispose/锁树窗口赋 value（赋值会同步 setState 抛 widget tree was locked）。
+    snapshot.dispose();
+    barTexture.dispose();
+    pageTexture.dispose();
   }
 }
 
