@@ -36,6 +36,10 @@ class LiquidDropletLens extends StatelessWidget {
     this.gapBand = 0,
     this.screenRect,
     this.saturation = 1.5,
+    this.depthEffect = 0.0,
+    this.edgeAmount = 0.0,
+    this.specular = 0.12,
+    this.dropletChroma,
   });
 
   /// 水滴半径（胶囊=短边/2）
@@ -93,6 +97,18 @@ class LiquidDropletLens extends StatelessWidget {
 
   final double saturation;
 
+  /// 透镜凸镜深度（0=零放大；树内按压放大透镜可传 1.0）
+  final double depthEffect;
+
+  /// shader 壳层边缘折射带厚（水滴分支不参与输出，保留透传兼容）
+  final double edgeAmount;
+
+  /// shader 壳层高光强度（保留透传兼容）
+  final double specular;
+
+  /// 色散强度显式覆盖（null 时取 max(0.5, chroma)）
+  final double? dropletChroma;
+
   @override
   Widget build(BuildContext context) {
     return Stack(
@@ -101,21 +117,21 @@ class LiquidDropletLens extends StatelessWidget {
         LiquidGlassSurface(
           radius: radius,
           screenRect: screenRect,
-          refract: 0,
-          chroma: 0,
+          refract: refract,
+          chroma: chroma,
           blurSigma: 0,
           backgroundColor: dropletGlassTint(isDark),
           tintInvert: tintInvert,
           iconAccent: iconAccent,
-          specular: 0.12,
-          edgeAmount: 0,
+          specular: specular,
+          edgeAmount: edgeAmount,
           saturation: saturation,
-          depthEffect: 0,
+          depthEffect: depthEffect,
           droplet: true,
           dropletDepth: depth.clamp(0.0, 1.0),
           dropletBand: band,
           dropletRefract: refract,
-          dropletChroma: math.max(0.5, chroma),
+          dropletChroma: dropletChroma ?? math.max(0.5, chroma),
           dropletGapBand: math.max(0.0, gapBand),
           barTop: barTop,
           barBottom: barBottom,

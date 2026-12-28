@@ -1,6 +1,6 @@
 # liquid_droplet_glass
 
-自包含的 Flutter Liquid Glass 公开库（v0.2.3）：**同一个 fragment shader（`shaders/liquid_glass.frag`）** 同时驱动通用液态玻璃面板/胶囊/卡片（`XianyuGlass`）与水滴指示器透镜（`LiquidGlassSurface(droplet: true)`）。shader 通过 `pubspec.yaml` 的 `flutter.shaders` 声明并随包内置，宿主无需手动拷贝 shader 资产。
+自包含的 Flutter Liquid Glass 公开库（v0.2.4）：**同一个 fragment shader（`shaders/liquid_glass.frag`）** 同时驱动通用液态玻璃面板/胶囊/卡片（`XianyuGlass`）与水滴指示器透镜（`LiquidGlassSurface(droplet: true)`）。shader 通过 `pubspec.yaml` 的 `flutter.shaders` 声明并随包内置，宿主无需手动拷贝 shader 资产。
 
 ## 公开组件与职责
 
@@ -74,3 +74,8 @@ LiquidGlassSurface(
   child: const SizedBox.expand(),
 )
 ```
+
+## 组合件与孔裁剪
+
+- `LiquidDropletLens`：水滴透镜组合件（内部 `LiquidGlassSurface(droplet: true)` + `DropletEdgePainter`），覆盖静息水滴与按压/拖动放大透镜，可配 `depthEffect`/`edgeAmount`/`specular`/`dropletChroma` 覆盖默认参数。
+- `DropletHoleClipper`：配合 `PaintOnlyHoleClip` 使用的水滴胶囊孔裁剪（默认消费底栏 `bottomBarDropletChannel.snapshot`，顶栏可传 `snapshot: topTabDropletChannel.snapshot`）。

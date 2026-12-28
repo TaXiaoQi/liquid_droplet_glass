@@ -2,6 +2,7 @@ export 'src/droplet_texture.dart';
 export 'src/droplet_ambience.dart';
 export 'src/droplet_content_capture.dart';
 export 'src/droplet_edge_painter.dart';
+export 'src/droplet_hole_clipper.dart';
 export 'src/droplet_lens.dart';
 export 'src/droplet_overlay.dart';
 export 'src/droplet_press_tuning.dart';

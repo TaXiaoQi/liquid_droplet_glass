@@ -3,7 +3,7 @@ description: >-
   Liquid Glass surfaces (LiquidGlassPanel) and droplet indicators for Flutter:
   refraction, edge highlights, backdrop blur, chromatic dispersion, droplet lens,
   overlay host and tab-bar droplet effects powered by a single fragment shader.
-version: 0.2.3
+version: 0.2.4
 publish_to: none
 repository: https://github.com/TaXiaoQi/liquid_droplet_glass
 

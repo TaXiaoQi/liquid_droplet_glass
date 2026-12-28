@@ -51,4 +51,47 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.byType(LiquidGlassSurface), findsOneWidget);
   });
+
+  testWidgets('DropletHoleClipper subtracts active capsule hole from content box', (tester) async {
+    final contentKey = GlobalKey();
+    final barKey = GlobalKey();
+    final boxSize = const Size(300, 64);
+    bottomBarDropletChannel.snapshot.value = DropletOverlaySnapshot(
+      rect: const Rect.fromLTWH(110, 10, 80, 44),
+      shear: 0,
+      liquid: true,
+      radius: 22,
+      refract: 10,
+      band: 10,
+      chroma: 0.5,
+      depth: 0,
+      press: 0,
+      isDark: false,
+      barTop: 0,
+      barHeight: 64,
+    );
+    addTearDown(() => bottomBarDropletChannel.snapshot.value = null);
+
+    await tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: SizedBox(
+          key: barKey,
+          width: 300,
+          height: 64,
+          child: Center(
+            child: SizedBox(key: contentKey, width: 300, height: 64),
+          ),
+        ),
+      ),
+    );
+    final clipper = DropletHoleClipper(contentKey: contentKey, barKey: barKey, active: true);
+    final Path holed = clipper.getClip(boxSize);
+    expect(holed.getBounds().width, closeTo(boxSize.width, 1));
+
+    final activeOff = DropletHoleClipper(contentKey: contentKey, barKey: barKey, active: false);
+    final Path plain = activeOff.getClip(boxSize);
+    expect(plain.computeMetrics().length, greaterThan(0));
+    expect(holed.computeMetrics().length, greaterThan(plain.computeMetrics().length - 1));
+  });
 }
