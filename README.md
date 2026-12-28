@@ -1,8 +1,13 @@
 # liquid_droplet_glass
 
-自包含的 Flutter Liquid Glass 公开库（v0.2.5）：同一个内置 fragment shader（`shaders/liquid_glass.frag`，经 `flutter.shaders` 声明随包编译）驱动通用液态玻璃面板（`XianyuGlass` / `LiquidGlassPanel`）与水滴透镜（`LiquidGlassSurface(droplet: true)` / `LiquidDropletLens`）。
+自包含的 Flutter Liquid Glass 公开库（v0.2.6）：同一个内置 fragment shader（`shaders/liquid_glass.frag`，经 `flutter.shaders` 声明随包编译）驱动通用液态玻璃面板（`XianyuGlass` / `LiquidGlassPanel`）与水滴透镜（`LiquidGlassSurface(droplet: true)` / `LiquidDropletLens`）。
 
-## 渲染架构（v0.2.5）
+## v0.2.6 顶栏液态与分段水滴修复
+
+- 面板去掉 `_solidOnly` 首烘验证门控：新 push 页面顶栏胶囊首帧即走实时液态折射，不再先渲染磨砂白兜底。
+- `LiquidDropletTabIndicator` 静息态不再在 TabBar 内部嵌套绘制第二层 `shader BackdropFilter`（嵌套 backdrop 在部分设备退化为不透明灰饼盖住标签）；改为极轻通透玻璃底色 + Bilipai 胶囊高光 rim 叠加在真实标签上方，静息不裁孔让真实标签恒清晰；仅在按压/拖拽放大（`liquid`）时交顶层 `DropletOverlayHost` 透镜并开启孔裁剪让位捕获纹理。
+
+## 渲染架构（v0.2.6）
 
 - **默认实时 `uImage` 背景采样**（对标 Bilipai `drawBackdrop`）：玻璃通过 `BackdropFilterLayer(ImageFilter.shader)` 在 GPU 合成期直接采样引擎实时背景纹理（`uSnapOn=0`），滚动/滑动由合成器逐帧连续更新，无需截屏、无定时器、无预截屏快照延迟。
 - **滚动不冻结为静态缓存帧**：实时模式下 `_onOwnerScrollTick` 不再把面板切入低频 `chromeGlassFrame` 静态帧裁剪，竖向上下滚动不会一帧一帧跳。

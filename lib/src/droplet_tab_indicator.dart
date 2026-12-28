@@ -5,6 +5,7 @@ import 'package:flutter/scheduler.dart' show Ticker;
 import 'dart:ui' as ui;
 
 import 'droplet_content_capture.dart';
+import 'droplet_edge_painter.dart';
 import 'droplet_lens.dart';
 import 'droplet_live_surface.dart' show dropletGlassTint;
 import 'droplet_overlay.dart';
@@ -354,7 +355,6 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
           final dragMf = dropletVelocityMf(velPx);
           final mf = math.max(_press, dragMf);
           final tex = _cap?.texture;
-          final barRect = tex?.rect;
           // 内容捕获（公共类）：按压/拖拽变形中跳过（歪纹理防烘焙）
           final capKey = widget.contentCaptureKey;
           if (capKey != null) {
@@ -383,15 +383,12 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
           }
           // 水滴胶囊矩形逐帧输出（孔裁剪消费）：本地坐标与 Positioned 同源；
           // 液态期间孔跟顶层放大 rect（真实标签在放大水滴内让位捕获纹理）。
-          // 开孔门控=库内 dropletHoleActive（底栏同语义）：液态恒开、静息
-          // 等纹理就绪——纹理未到货时静息透镜无标签可合成，孔开着会把
-          // 真实标签裁没成灰空胶囊；门关时清矩形收回孔，让真实标签回归
+          // 开孔只在顶层液态透镜渲染期间打开（真实标签让位捕获纹理防双影）；
+          // 静息态下面覆盖在真实标签之上的是纯透明高光/轻 tint 环（不裁孔、
+          // 不嵌套 BackdropFilter 画灰饼），真实 TabBar 标签恒清晰可读。
           final out = widget.dropletRectOut;
           if (out != null) {
-            final holeOn = dropletHoleActive(
-              liquid: liquid,
-              textureReady: capKey == null || tex != null,
-            );
+            final holeOn = liquid;
             final left = _pos * tabW + 4 - (w - (tabW - 8)) / 2;
             final top = (constraints.maxHeight - h) / 2;
             if (holeOn || out.value != null) {
@@ -461,11 +458,13 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
               // 防双影）；简单模式无顶层化，树内透镜全程渲染（按压胀大
               // 走钳 pill 高的树内档）。Listener/GestureDetector 外层保留，
               // 命中测试不变。
-              // 静息透镜等纹理就绪才渲染（库内宿主 requireBarTextureAtRest
-              // 同语义、dropletHoleActive 同门）：无纹理的透镜是空玻璃泡，
-              // 画出来就是盖住页签的灰胶囊（初始化不可见）；窗口期孔同关，
-              // 真实标签完整显示，纹理到货帧透镜+孔同帧出现无缝接管
-              if (!liquid && (capKey == null || tex != null))
+              // 静息态水滴是画在真实 TabBar 标签之上的半透明玻璃壳：
+              // 不嵌套第二层 shader BackdropFilter（嵌套采 uImage 在部分
+              // 设备上退化成不透明灰饼盖住文字），也不开洞裁掉真实标签——
+              // 只画极轻通透底色 + Bilipai 胶囊表面高光/微影/连续 rim 环。
+              // 按压/拖拽（liquid=true）时切交顶层 DropletOverlayHost 画真
+              // 透镜并同时开孔让位，无缝切换无双影。
+              if (!liquid)
                 Positioned(
                   left: _pos * tabW + 4 - (w - (tabW - 8)) / 2,
                   top: (constraints.maxHeight - h) / 2,
@@ -474,33 +473,21 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
                   child: IgnorePointer(
                     child: Transform(
                       alignment: Alignment.center,
-                      transform: Matrix4.diagonal3Values(sx, sy, 1)
-                        ..setEntry(0, 1,
-                            (_dragActive ? _dragVel : _animVel).sign *
-                                _defX.x *
-                                0.15),
-                      // 液态水滴透镜（公共类 LiquidDropletLens，底栏静息/
-                      // 按压水滴同一管线）：droplet 分支全表面放大+边带折射
-                      //+色散+捕获标签纹理 1:1 合成+tint 动态反色+rim 高光
-                      child: LiquidDropletLens(
-                        radius: h / 2,
-                        press: _press.clamp(0.0, 1.0),
-                        depth: mf,
-                        band: dropletBand(dropH, mf),
-                        refract:
-                            dropletRefractBase(dropH) * kDropletRefractBoost,
-                        chroma: 0.5,
-                        isDark: isDark,
-                        iconImage: tex?.image,
-                        iconOrigin: tex?.rect.topLeft ?? Offset.zero,
-                        iconSize: tex?.rect.size ?? Size.zero,
-                        iconAccent:
-                            widget.accentColor ?? Theme.of(context).colorScheme.primary,
-                        barTop: barRect == null ? 0 : barRect.top + 4,
-                        barBottom: barRect == null ? 0 : barRect.bottom - 4,
-                        gapBand: barRect == null
-                            ? 0
-                            : math.max(0.0, h / 2 - barRect.height / 2),
+                      transform: Matrix4.diagonal3Values(sx, sy, 1),
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          color: isDark
+                              ? Colors.white.withValues(alpha: 0.07)
+                              : Colors.white.withValues(alpha: 0.22),
+                          borderRadius: BorderRadius.circular(h / 2),
+                        ),
+                        child: CustomPaint(
+                          painter: DropletEdgePainter(
+                            _press.clamp(0.0, 0.35),
+                            isDark,
+                            thicknessShadow: false,
+                          ),
+                        ),
                       ),
                     ),
                   ),

@@ -648,11 +648,10 @@ class _XianyuGlassState extends State<XianyuGlass>
       );
     }
 
-    // 静态帧方案：转场中靠「不重绘」保留转场前的正常玻璃 layer（见
-    // _onTransitionChanged）；从未验证过 backdrop 的新实例先用毛玻璃
-    // blur+tint 渲染（见 paint/_paintLive，禁 shader），烘焙后切液态；
-    // 已验证实例其余时刻一律实时渲染（静止/滚动/落定 backdrop 均就绪）
-    final solidOnly = !widget.alwaysLive && !_hasCaptured;
+    // 实时 uImage 模式下 backdrop 由引擎合成期直接提供，无需「首烘验证后才
+    // 启用 shader」——首帧即实时液态折射（顶栏/二级页新挂载胶囊不再先画
+    // 一段磨砂白等异步首烘）。保留 _runCapture 标记作离屏纹理预热/热路径。
+    final solidOnly = false;
 
     return Stack(
       children: [
