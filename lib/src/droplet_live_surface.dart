@@ -6,7 +6,6 @@ import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/material.dart';
 
 import 'droplet_ambience.dart';
-import 'liquid_glass_backdrop_store.dart';
 import 'droplet_texture.dart';
 
 /// release 安全的纹理判活：`Image.debugDisposed` 仅 asserts 开启时可用，
@@ -160,6 +159,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
   double _glassDy = 0;
   double _glassW = 1;
   double _glassH = 1;
+  double _visualScale = 1.0;
 
   @override
   void initState() {
@@ -207,7 +207,6 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     });
     ensureSamplerPlaceholder();
     _tick.addListener(_onTick);
-    LiquidGlassBackdropStore.instance.version.addListener(_onStoreUpdate);
     DropletAmbience.isDragging.addListener(_onDraggingChanged);
     DropletAmbience.scrollTick.addListener(_onScrollTick);
     _nudgeLive();
@@ -230,7 +229,6 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     _idleTimer?.cancel();
     DropletAmbience.isDragging.removeListener(_onDraggingChanged);
     DropletAmbience.scrollTick.removeListener(_onScrollTick);
-    LiquidGlassBackdropStore.instance.version.removeListener(_onStoreUpdate);
     _tickC?..removeListener(_onTick)..dispose();
     super.dispose();
   }
@@ -271,6 +269,7 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       _glassDy = sr.top * dpr;
       _glassW = math.max(1.0, sr.width * dpr);
       _glassH = math.max(1.0, sr.height * dpr);
+      _visualScale = 1.0;
       return;
     }
     final ro = _surfaceKey.currentContext?.findRenderObject();
@@ -278,10 +277,15 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     // 采样原点信真实视图 dpr（MediaQuery dpr 会被 UI 缩放覆盖）
     final dpr = View.of(context).devicePixelRatio;
     final global = ro.localToGlobal(Offset.zero);
+    final globalEnd = ro.localToGlobal(Offset(ro.size.width, ro.size.height));
     _glassDx = global.dx * dpr;
     _glassDy = global.dy * dpr;
-    _glassW = math.max(1.0, ro.size.width * dpr);
-    _glassH = math.max(1.0, ro.size.height * dpr);
+    _glassW = math.max(1.0, (globalEnd.dx - global.dx).abs() * dpr);
+    _glassH = math.max(1.0, (globalEnd.dy - global.dy).abs() * dpr);
+    // 设计逻辑 → 外层逻辑的视觉缩放（FittedBox uiScale/变换矩阵）
+    _visualScale = ro.size.width > 0.5
+        ? ((globalEnd.dx - global.dx).abs() / ro.size.width)
+        : 1.0;
   }
 
   void _writeUniforms(ui.FragmentShader shader) {
@@ -329,11 +333,13 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
         ..setFloat(23, math.min(_glassW, _glassH) / 2)
         ..setFloat(34, _glassW / 2)
         ..setFloat(24, widget.dropletDepth)
-        ..setFloat(25, widget.dropletBand * dpr)
-        ..setFloat(26, widget.dropletRefract * dpr)
+        ..setFloat(25, widget.dropletBand * dpr * _visualScale)
+        ..setFloat(26, widget.dropletRefract * dpr * _visualScale)
         ..setFloat(27, widget.dropletChroma)
-        ..setFloat(33, widget.dropletGapBand * dpr)
+        ..setFloat(33, widget.dropletGapBand * dpr * _visualScale)
         ..setFloat(28, hasIcon ? 1.0 : 0.0)
+        // 图标捕获矩形为外层全局逻辑坐标（DropletOverlayHost 测量），
+        // 物理换算用 viewDpr 即可，不乘局部 _visualScale
         ..setFloat(29, widget.iconOrigin.dx * dpr)
         ..setFloat(30, widget.iconOrigin.dy * dpr)
         ..setFloat(31, widget.iconSize.width * dpr)
@@ -434,39 +440,21 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
     _applyStoreSnapshot(shader);
   }
 
-  void _onStoreUpdate() {
-    if (!mounted) return;
-    final s = _shader;
-    if (s != null) _writeUniforms(s);
-    setState(() {});
-  }
-
   void _applyStoreSnapshot(ui.FragmentShader shader) {
-    final st = LiquidGlassBackdropStore.instance;
-    final stImg = st.image;
-    if (stImg == null) return;
-    // 水滴透镜同样采纯内容 store（dropletPageCaptureKey 不含底栏图标文字）：
-    // 避免宿主 snapshotImage 里已烘图标与 compositeIcon 叠加成重影；水滴内
-    // uPageOn 置 0 统一走 glassFace（轻模糊+微反色），图标只由 uIconTex 画一次。
+    // 实时 backdrop 模式（Bilipai drawBackdrop 同构）：强制 uSnapOn=0，让
+    // tapRGB 走 text(uImage, screenPos/uSize) 实时采样每帧合成背景（GPU 零
+    // 拷贝，滚动 120fps 连续跟手，无截屏延迟/跳帧）。采样器 3 必须保持绑定
+    // 有效纹理（引擎 ValidateImageFilter 约束），绑占位图即可。水滴 lensTap
+    // 强制 uPageOn=0 统一走 glassFace（实时 uImage）——图标仍由 compositeIcon
+    // 用 uIconTex 1:1 合成一次，锐利无重影。
     try {
-      shader.setImageSampler(3, stImg);
+      shader.setFloat(47, 0.0);
+      if (widget.droplet) shader.setFloat(37, 0.0);
+      final ph = samplerPlaceholder;
+      if (ph != null) shader.setImageSampler(3, ph);
     } catch (e) {
-      debugPrint('[liquid_droplet_glass] bind snap sampler err: $e');
+      debugPrint('[liquid_droplet_glass] live backdrop switch err: $e');
     }
-    final vals = <int, double>{
-      47: 1.0,
-      48: st.originPx.dx,
-      49: st.originPx.dy,
-      50: 0.0,
-      51: st.extentPx.width,
-      52: st.extentPx.height,
-      53: 0.0,
-      54: 0.0,
-      if (widget.droplet) 37: 0.0,
-    };
-    vals.forEach((idx, v) {
-      try { shader.setFloat(idx, v); } catch (e) { debugPrint('[liquid_droplet_glass] slot $idx err: $e'); }
-    });
   }
 
   @override
@@ -501,13 +489,14 @@ class _LiquidGlassSurfaceState extends State<LiquidGlassSurface>
       child: Stack(
         fit: StackFit.expand,
         children: [
-          if (widget.blurSigma > 0.05) Positioned.fill(
-            child: BackdropFilter(
-              filter: ui.ImageFilter.blur(
-                  sigmaX: widget.blurSigma, sigmaY: widget.blurSigma),
-              child: const SizedBox.expand(),
+          if (widget.blurSigma > 0.05)
+            Positioned.fill(
+              child: BackdropFilter(
+                filter: ui.ImageFilter.blur(
+                    sigmaX: widget.blurSigma, sigmaY: widget.blurSigma),
+                child: const SizedBox.expand(),
+              ),
             ),
-          ),
           Positioned.fill(
             child: BackdropFilter(
               filter: ui.ImageFilter.shader(shader),

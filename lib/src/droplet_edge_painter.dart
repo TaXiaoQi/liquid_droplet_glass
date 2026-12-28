@@ -20,72 +20,89 @@ class DropletEdgePainter extends CustomPainter {
     final outer = Offset.zero & size;
     const white = Colors.white;
 
-    // 静息透镜轮廓（p=0 也绘制）：外侧极轻悬浮影 + 上缘镜面高光细弧 + 下缘内折
-    // 射暗弧。白底栏面上没有 rim 的话静息水滴只能是一块灰片，补上这套玻璃
-    // 厚度与反光语言后静息水滴在浅/深底栏上都能显形；按压态在其上渐强。
+    // Bilipai drawLiquidSphereSurface 同构（静息 p=0 也绘制）：
+    // ① 整个胶囊内柔和径向高光 + 纵向高光/内影 + 左右侧缘压暗；
+    // ② 一整圈连续 SweepGradient 胶囊描边（高光-中间-阴影-中间-高光），
+    //    静息细而淡、按压渐强——绝不是两根分段硬白弧。
     final capsule = RRect.fromRectAndRadius(
-      outer.deflate(1.2),
-      Radius.circular((outer.height - 2.4) / 2),
+      outer,
+      Radius.circular(outer.height / 2),
     );
-    final shadowPath = Path()
-      ..addRRect(capsule.shift(const Offset(0, 1.6)));
-    canvas.drawPath(
-      shadowPath,
-      Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.6
-        ..color = Colors.black.withValues(alpha: isDark ? 0.22 : 0.10)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 2.4),
-    );
-    final clipPath = Path()..addRRect(capsule);
+    final capsuleClip = Path()..addRRect(capsule);
     canvas.save();
-    canvas.clipPath(clipPath);
-    // 上半圈镜面高光弧
-    canvas.drawArc(
-      Rect.fromLTWH(1.5, 1.0, outer.width - 3.0, outer.height * 1.85),
-      3.14159 * 1.04,
-      3.14159 * 0.92,
-      false,
+    canvas.clipPath(capsuleClip);
+    final moving = p;
+    final centerGlow = 0.12 + 0.10 * moving;
+    canvas.drawRect(
+      outer,
       Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.2
-        ..color = white.withValues(alpha: isDark ? 0.40 : 0.62)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 0.8),
+        ..shader = RadialGradient(
+          center: const Alignment(0, 0.08),
+          radius: 0.9,
+          colors: [
+            white.withValues(alpha: centerGlow),
+            white.withValues(alpha: centerGlow * 0.35),
+            white.withValues(alpha: 0),
+          ],
+        ).createShader(outer),
     );
-    // 下半圈内折射暗弧
-    canvas.drawArc(
-      Rect.fromLTWH(1.5, -outer.height * 0.85, outer.width - 3.0, outer.height * 1.85),
-      3.14159 * 0.12,
-      3.14159 * 0.76,
-      false,
+    final edgeShade = 0.03 + 0.04 * moving;
+    canvas.drawRect(
+      outer,
       Paint()
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 2.4
-        ..color = Colors.black.withValues(alpha: isDark ? 0.14 : 0.10)
-        ..maskFilter = const MaskFilter.blur(BlurStyle.normal, 1.2),
+        ..shader = LinearGradient(
+          begin: Alignment.centerLeft,
+          end: Alignment.centerRight,
+          colors: [
+            Colors.black.withValues(alpha: edgeShade),
+            Colors.transparent,
+            Colors.transparent,
+            Colors.black.withValues(alpha: edgeShade),
+          ],
+          stops: const [0.0, 0.12, 0.88, 1.0],
+        ).createShader(outer),
+    );
+    final verticalTop = (isDark ? 0.05 : 0.06) + 0.04 * moving;
+    final verticalBottom = 0.04 + 0.05 * moving;
+    canvas.drawRect(
+      outer,
+      Paint()
+        ..shader = LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            white.withValues(alpha: verticalTop),
+            Colors.transparent,
+            Colors.black.withValues(alpha: verticalBottom),
+          ],
+        ).createShader(outer),
     );
     canvas.restore();
 
-    // 全按压时才叠的中央辉光权重降低，避免静息白膜盖折射
-    final glow = 0.12 * p;
+    // 连续 sweep 环（Bilipai ringAlpha 静息 0.16 / 移动 0.22，环宽 minDim*0.05）
+    final ringAlpha = 0.16 + 0.08 * moving;
+    final ringStroke = (size.shortestSide * 0.05).clamp(1.0, 5.0);
+    final innerCapsule = RRect.fromRectAndRadius(
+      outer.deflate(ringStroke * 0.5),
+      Radius.circular((outer.height - ringStroke) / 2),
+    );
+    final ringHighlight = white.withValues(alpha: ringAlpha * (isDark ? 1.2 : 1.0));
+    final ringMid = white.withValues(alpha: ringAlpha * 0.55);
+    final ringShadow = Colors.black.withValues(alpha: ringAlpha * 0.45);
+    canvas.drawRRect(
+      innerCapsule,
+      Paint()
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = ringStroke
+        ..shader = SweepGradient(
+          center: Alignment.center,
+          colors: [ringHighlight, ringMid, ringShadow, ringMid, ringHighlight],
+        ).createShader(outer),
+    );
 
-    if (p > 0.001) {
-      canvas.drawRect(
-        outer,
-        Paint()
-          ..shader = RadialGradient(
-            center: const Alignment(0, 0.08),
-            radius: 0.9,
-            colors: [
-              white.withValues(alpha: glow),
-              white.withValues(alpha: glow * 0.35),
-              white.withValues(alpha: 0),
-            ],
-          ).createShader(outer),
-      );
-    }
-
-    if (p > 0.001) {
+    // 按压时按 thicknessShadow 开关决定是否加深底部厚度阴影（透镜态传 false
+    // 防止烟熏圆）；径向辉光与垂直高光已在上文 Bilipai 表面段统一绘制
+    if (p > 0.001 && thicknessShadow) {
       canvas.drawRect(
         outer,
         Paint()
@@ -93,13 +110,9 @@ class DropletEdgePainter extends CustomPainter {
             begin: Alignment.topCenter,
             end: Alignment.bottomCenter,
             colors: [
-              white.withValues(alpha: (isDark ? 0.04 : 0.05) + 0.02 * p),
-              white.withValues(alpha: 0),
-              Colors.black.withValues(
-                alpha: thicknessShadow
-                    ? (isDark ? 0.10 : 0.08) * (0.5 + 0.5 * p)
-                    : 0,
-              ),
+              Colors.transparent,
+              Colors.transparent,
+              Colors.black.withValues(alpha: isDark ? 0.10 : 0.08),
             ],
           ).createShader(outer),
       );

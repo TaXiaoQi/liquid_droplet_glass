@@ -9,7 +9,6 @@ import 'package:flutter/scheduler.dart';
 import 'droplet_texture.dart';
 import 'droplet_overlay.dart';
 import 'liquid_glass_host.dart';
-import 'liquid_glass_backdrop_store.dart';
 import 'squircle_internal.dart';
 
 part 'liquid_glass_panels.backing.dart';
@@ -303,8 +302,6 @@ class _XianyuGlassState extends State<XianyuGlass>
       _host.chromeGlassFrame.addListener(_onChromeFrameChanged);
     }
     _routeTransition = _host.globalIsTransitioning.value;
-    LiquidGlassBackdropStore.instance.version.addListener(_onStoreTick);
-    _onStoreTick();
   }
 
   void _onTransitionChanged() {
@@ -384,73 +381,16 @@ class _XianyuGlassState extends State<XianyuGlass>
 
   void _onOwnerScrollTick() {
     if (!mounted) return;
-    // 换页滑动（PageView 整段 320ms）：chrome 面只在首拍切入缓存帧裁剪
-    // 模式（无 backdrop 采样），随后整段静默——滚动帧模式依赖的抓帧侧
-    // 已被换页门控停掉，逐帧 setState/重建只剩纯开销；其余实例保留
-    // retained 层由合成器继续采样，玻璃观感跟随滑动
-    if (_host.globalIsTabSwitching.value) {
-      if (widget.useChromeFrame &&
-          !_routeTransition &&
-          (_frozen == null || !_frozenIsChromeFrame)) {
-        final frame = _host.chromeGlassFrame.value;
-        if (frame != null) {
-          final old = _frozen;
-          _frozen = frame.image.clone();
-          _frozenRegion = frame.region;
-          _frozenDpr = frame.dpr;
-          _frozenIsChromeFrame = true;
-          _fade.stop();
-          _fade.value = 1;
-          _onFadeTicked();
-          setState(() {});
-          if (old != null) {
-            SchedulerBinding.instance.addPostFrameCallback(
-              (_) => old.dispose(),
-            );
-          }
-        }
-      }
-      return;
+    // 实时 uImage 液态玻璃（Bilipai drawBackdrop 同构）：滚动/滑动期间不切入
+    // 静态 chrome 缓存帧裁剪（缓存帧按 ~50ms 节流换图，是滚动时「一帧一帧跳」
+    // 的根因），直接让 backing 重绘/合成器持续采样当前实时背景，逐帧跟手。
+    if (_host.globalIsTransitioning.value) return;
+    final ro = _backingKey.currentContext?.findRenderObject();
+    if (ro is RenderLiquidBacking && ro.recentlyPainted) {
+      ro.markNeedsPaint();
     }
-    // 转场中保图：IME 弹起等视口变化会在转场中产生滚动信号，此时炸图
-    // 会让玻璃从烘焙图突变为兜底 blur+tint（跳变）；转场落定后由 resume 接管
-    if (!_routeTransition) {
-      if (_frozen != null && !_frozenIsChromeFrame) {
-        final old = _frozen!;
-        _frozen = null;
-        _frozenIsChromeFrame = false;
-        SchedulerBinding.instance.addPostFrameCallback((_) => old.dispose());
-      } else if (widget.useChromeFrame) {
-        // 滚动中改画 chrome 缓存帧裁剪（无 backdrop 采样）：帧由抓帧侧
-        // 50ms 节流低频刷新，透底滞后与液态波动离散化在模糊下无感——
-        // 玻璃效果全程在线，滚动中采样成本归零。fadeBlend 拉满=纯帧显示
-        final frame = _host.chromeGlassFrame.value;
-        if (frame != null && _fade.value < 0.999) {
-          final old = _frozen;
-          _frozen = frame.image.clone();
-          _frozenRegion = frame.region;
-          _frozenDpr = frame.dpr;
-          _frozenIsChromeFrame = true;
-          _fade.stop();
-          _fade.value = 1;
-          _onFadeTicked();
-          if (old != null) {
-            SchedulerBinding.instance.addPostFrameCallback(
-              (_) => old.dispose(),
-            );
-          }
-        }
-      }
-    }
-    // frozen == null 时也要重建：滚动信号切换兜底/实时渲染模式
-    setState(() {});
   }
 
-  // 滚动中帧模式跟随：抓帧侧低频刷新 chrome 帧后换新图重绘。
-  // 只在滚动帧模式稳态（fadeBlend=1）跟随：交叉淡回中换帧会把叠加
-  // 内容从旧帧突变为新帧——转场结束 adopt 淡回（420ms）与转场 false
-  // 沿安排的 350ms 抓帧几乎必然重叠，帧里透底内容新旧页面不同，
-  // 跳变即「切页闪」；fade=0 时帧不显示，换帧无意义
   void _onChromeFrameChanged() {
     if (!mounted || !widget.useChromeFrame) return;
     if (_frozen == null || !_frozenIsChromeFrame) return;
@@ -547,7 +487,6 @@ class _XianyuGlassState extends State<XianyuGlass>
     _ripple.dispose();
     _frozen?.dispose();
     _shader?.dispose();
-    LiquidGlassBackdropStore.instance.version.removeListener(_onStoreTick);
     super.dispose();
   }
 
@@ -695,8 +634,6 @@ class _XianyuGlassState extends State<XianyuGlass>
       _capturing = false;
     }
   }
-
-  void _onStoreTick() { if (mounted) setState(() {}); }
 
   Widget build(BuildContext context) {
     final shader = _shader;

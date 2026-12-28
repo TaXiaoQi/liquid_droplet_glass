@@ -44,17 +44,19 @@ class DropletHoleClipper extends CustomClipper<Path> {
     // 快照几何为全局逻辑坐标（与通道写入同帧实测、含 paint 变换），
     // 换算到裁剪盒本地。胶囊孔与 overlay 的裁剪同形（横向半长 =
     // rect 宽/2、圆角 = rect 高/2），真实图标在整颗胶囊内让位折射图标
-    final center = ro.globalToLocal(snap.rect.center);
-    final capsuleRect = Rect.fromCenter(
-      center: center,
-      width: snap.rect.width,
-      height: snap.rect.height,
-    );
+    // 对角两点都经 globalToLocal 换算：外层 rect 是全局逻辑坐标（已含
+    // FittedBox 外观缩放/变换），裁剪盒在 FittedBox 内的设计坐标——只转
+    // 中心不转宽高时，uiScale=0.9 档位孔会比真实水滴小 10%（1.17 档小
+    // 17%），真实图标从水滴边缘露出/重叠，正是「样式大小改变后水滴异常」
+    // 的根因。两端换算天然吸收 uiScale、字体缩放、转场矩阵。
+    final topLeft = ro.globalToLocal(snap.rect.topLeft);
+    final bottomRight = ro.globalToLocal(snap.rect.bottomRight);
+    final capsuleRect = Rect.fromPoints(topLeft, bottomRight);
     final capsule = Path()
       ..addRRect(
         RRect.fromRectAndRadius(
           capsuleRect,
-          Radius.circular(snap.rect.height / 2),
+          Radius.circular(capsuleRect.shortestSide / 2),
         ),
       );
     final barRo = barKey.currentContext?.findRenderObject();

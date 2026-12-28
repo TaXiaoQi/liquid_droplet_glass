@@ -48,8 +48,6 @@ extension RenderLiquidBackingPart2 on RenderLiquidBacking {
 
     final forceFresh = _freshBackdrop || _host.globalIsDragging.value;
     final targetSigma = _blurSigma;
-    final storeImg = LiquidGlassBackdropStore.instance.image;
-    final storeMode = storeImg != null;
     _cachedBlurFilter = forceFresh
         ? cheapBackdropBlurFresh(targetSigma)
         : (_cachedBlurFilter != null && _cachedBlurSigma == targetSigma
@@ -57,7 +55,7 @@ extension RenderLiquidBackingPart2 on RenderLiquidBacking {
               : cheapBackdropBlur(targetSigma));
     _cachedBlurSigma = targetSigma;
     final BackdropFilterLayer? blurLayer;
-    if (skipBlur || storeMode) {
+    if (skipBlur) {
       _blurHandle.layer = null;
       blurLayer = null;
     } else {
@@ -98,12 +96,9 @@ extension RenderLiquidBackingPart2 on RenderLiquidBacking {
     // 兜底由此替换为 blur+tint 兜底，首烘完成后才启用液态 shader。
     // 占位图未就绪时同样禁 shader：ImageFilter.shader 校验要求采样器 1
     // 已绑定（占位图失败会抛 "missing a sampler uniform"），回退纯 blur
-    final useShader =
-        storeMode ||
-        (_liveUseShader &&
-            !_solidOnly &&
-            (iconSamplerPlaceholder != null ||
-                _dropletLens?.iconImage != null));
+    final useShader = _liveUseShader &&
+        !_solidOnly &&
+        (iconSamplerPlaceholder != null || _dropletLens?.iconImage != null);
     // 首烘渐显：boot=0 时液态参数归零、观感与兜底 blur+tint 一致，
     // 1.0 为完整液态；平面 tint 以 (1-boot) 反向退场与 shader 内 tint
     // 接力（总 tint 恒定），折射/高光/边缘平滑浮现——替代烘焙完成的
@@ -126,9 +121,6 @@ extension RenderLiquidBackingPart2 on RenderLiquidBacking {
     // 快照分支不读它
     final ContainerLayer? shaderLayer;
     if (useShader || snapshotMode) {
-      // store 预模糊快照路径下，面板白雾 tint 做轻微可读性补偿：保持折射穿透
-      // 占比足够（>45%），同时保证深色封面滚到搜索框下方时深灰提示文字仍可读
-      final effA = storeMode ? (a * 1.3 + 0.04).clamp(0.0, 0.65) : a;
       _shader
         // 全屏物理尺寸用真实视图 dpr（backdrop 纹理的真实分辨率）
         ..setFloat(0, screen.width * _viewDpr)
@@ -137,10 +129,10 @@ extension RenderLiquidBackingPart2 on RenderLiquidBacking {
         ..setFloat(3, refractPx * boot)
         ..setFloat(4, _chroma)
         ..setFloat(5, 0.0)
-        ..setFloat(6, bg.r * effA * boot)
-        ..setFloat(7, bg.g * effA * boot)
-        ..setFloat(8, bg.b * effA * boot)
-        ..setFloat(9, effA * boot)
+        ..setFloat(6, bg.r * a * boot)
+        ..setFloat(7, bg.g * a * boot)
+        ..setFloat(8, bg.b * a * boot)
+        ..setFloat(9, a * boot)
         ..setFloat(10, _specular * boot)
         ..setFloat(11, effRadius * dpr)
         ..setFloat(12, glassOrigin.dx)
@@ -217,23 +209,7 @@ extension RenderLiquidBackingPart2 on RenderLiquidBacking {
       if (snapTex != null) {
         _shader.setImageSampler(3, snapTex);
       }
-      if (storeImg != null) {
-        // 提高通透度：store 模式下浅色 tint alpha 降到 ~0.16，82% 以上背景直接透过玻璃
-        final tAlpha = a * 0.4;
-        shader
-          ..setFloat(47, 1.0)
-          ..setFloat(48, LiquidGlassBackdropStore.instance.originPx.dx)
-          ..setFloat(49, LiquidGlassBackdropStore.instance.originPx.dy)
-          ..setFloat(51, LiquidGlassBackdropStore.instance.extentPx.width)
-          ..setFloat(52, LiquidGlassBackdropStore.instance.extentPx.height)
-          ..setFloat(6, bg.r * tAlpha)
-          ..setFloat(7, bg.g * tAlpha)
-          ..setFloat(8, bg.b * tAlpha)
-          ..setFloat(9, tAlpha)
-          ..setFloat(37, 0.0);
-        shader.setImageSampler(3, storeImg);
-      }
-      if (!storeMode && snapshotMode) {
+      if (snapshotMode) {
         // 快照模式：非 backdrop 的 ImageFilterLayer——shader 只读采样
         // 器 3（整屏快照），合成期零 backdrop 物化；uImage（child 层）
         // 不参与采样。同时清掉 live 的 BackdropFilterLayer（retained
@@ -280,7 +256,7 @@ extension RenderLiquidBackingPart2 on RenderLiquidBacking {
           final flatTint = skipBlur
               ? (snapshotMode ? 0.0 : 1.0)
               : (_solidOnly ? 1.0 : (useShader ? 1.0 - boot : 0.0));
-          if (flatTint > 0.001 && !storeMode) {
+          if (flatTint > 0.001) {
             context.canvas.drawRect(
               offset & size,
               Paint()

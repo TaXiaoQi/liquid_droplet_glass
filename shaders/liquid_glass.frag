@@ -192,8 +192,10 @@ vec3 glassFace(vec2 uv) {
     vec3 cs = tapRGB(clamp(uDropletCenter, mn, mx));
     float cl = dot(cs, vec3(0.2126, 0.7152, 0.0722));
     vec3 tint = mix(vec3(1.0), vec3(0.0), smoothstep(0.45, 0.55, cl));
-    float ta = 0.035 * (1.0 - pressed);
-    return s * (1.0 - ta - 0.015 * pressed) + tint * ta;
+    // 静息薄反色：让水滴在白底/浅栏面上自然压暗成有质感的灰玻璃底片（0.08），
+    // 滚动到深色内容上则转为白 0.08 提亮——比原 0.10 略轻但轮廓始终清晰
+    float ta = 0.08 * (1.0 - pressed);
+    return s * (1.0 - ta - 0.03 * pressed) + tint * ta;
   }
   return s * (1.0 - uBackgroundColor.a) + uBackgroundColor.rgb;
 }
