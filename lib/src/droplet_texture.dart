@@ -70,7 +70,14 @@ ui.Image? captureBoundarySync(RenderRepaintBoundary box, double dpr) {
   final builder = ui.SceneBuilder();
   try {
     builder.pushTransform(vmath.Matrix4.diagonal3Values(dpr, dpr, 1).storage);
+    // OffsetLayer.addToScene 内部会 pushOffset(layer.offset)（相对父层的全局
+    // 场景坐标）。必须先 pushOffset(-layer.offset) 抵消，否则位于屏幕中下部
+    // 的边界（如顶栏分段栏 y≈120）内容被画到纹理坐标 (0, 120*dpr) 处——
+    // 纹理高度只有控件高（≈45*dpr），内容全部落到画布外，抓到一张全透明空图，
+    // 透镜 compositeIcon 画不出任何标签/图标（只剩开孔后的空泡）。
+    builder.pushOffset(-layer.offset.dx, -layer.offset.dy);
     layer.addToScene(builder);
+    builder.pop();
     builder.pop();
     final scene = builder.build();
     try {
