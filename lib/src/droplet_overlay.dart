@@ -32,6 +32,7 @@ class DropletOverlaySnapshot {
     required this.isDark,
     required this.barTop,
     required this.barHeight,
+    this.iconOrigin,
   });
 
   /// 水滴屏幕坐标矩形（帧末实测，含显隐动画等 paint 变换）
@@ -59,6 +60,14 @@ class DropletOverlaySnapshot {
   /// 栏/ pill 玻璃面的视觉高度（逻辑口径）：色散外溢带 = 水滴半径 −
   /// 栏轨半高（彩虹只画水滴超出栏缘的月牙带）
   final double barHeight;
+
+  /// 捕获纹理在当前帧的全局原点（与 [rect] 同一 postFrame 实测）。
+  /// 纹理像素在纹理内部坐标固定；路由平移/推入覆盖时 barTexture.rect.topLeft
+  /// 只是上次落捕时刻的旧全局原点（抓帧有双帧稳定门+120ms 节流，且静止不
+  /// rebuild 时不再重捕），拿它当 uIconOrigin 会让水滴内的标签采样整体偏移
+  /// 而孔裁在新位置——表现为胶囊内文字错位重影、某标签被孔裁没消失。
+  /// null 时回退 barTexture.rect.topLeft（兼容旧写入方）。
+  final Offset? iconOrigin;
 }
 
 /// 孔裁剪门控（底栏/顶栏同语义，抽自底栏 _DropletHoleClipper.active）：
@@ -317,8 +326,9 @@ class _DropletOverlayHostState extends State<DropletOverlayHost> {
                               s.radius - s.barHeight / 2,
                             ),
                             iconImage: barTex?.image,
-                            iconOrigin:
-                                barTex?.rect.topLeft ?? Offset.zero,
+                            iconOrigin: s.iconOrigin ??
+                                barTex?.rect.topLeft ??
+                                Offset.zero,
                             iconSize: barTex?.rect.size ?? Size.zero,
                             pageImage: pageTex?.image,
                             pageOrigin:

@@ -495,13 +495,18 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
                   widget.contentCaptureKey?.currentContext?.findRenderObject();
               final double contentTop;
               final double contentH;
+              final double contentLeft;
               if (contentRo is RenderBox && contentRo.attached && contentRo.hasSize) {
-                contentTop = contentRo.localToGlobal(Offset.zero).dy;
+                final cZero = contentRo.localToGlobal(Offset.zero);
+                contentLeft = cZero.dx;
+                contentTop = cZero.dy;
                 contentH = (contentRo.localToGlobal(Offset(0, contentRo.size.height)).dy - contentTop).abs();
               } else {
+                contentLeft = b.localToGlobal(Offset.zero).dx;
                 contentTop = boxZeroY;
                 contentH = (b.localToGlobal(Offset(0, b.size.height)).dy - boxZeroY).abs();
               }
+              final iconOriginNow = Offset(contentLeft, contentTop);
               final cyGlobal = contentTop + contentH / 2;
               final rect = Rect.fromCenter(
                 center: Offset((leftX + rightX) / 2, cyGlobal),
@@ -527,10 +532,12 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
                   prev.depth != mfVal ||
                   prev.shear != (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.12 ||
                   prev.barTop != barTop ||
-                  prev.barHeight != barHeight;
+                  prev.barHeight != barHeight ||
+                  prev.iconOrigin != iconOriginNow;
               if (changed) {
                 ch.snapshot.value = DropletOverlaySnapshot(
                   rect: rect,
+                  iconOrigin: iconOriginNow,
                   shear: (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.12,
                   liquid: dropletOn,
                   radius: rect.shortestSide / 2,
