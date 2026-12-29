@@ -136,6 +136,7 @@ void main() {
       await tester.pump(const Duration(milliseconds: 32));
     }
     expect(tester.takeException(), isNull);
+    expect(topStandaloneDropletChannels.channels, containsAll(<DropletOverlayChannel>[ch1, ch2]));
     final s1 = ch1.snapshot.value;
     final s2 = ch2.snapshot.value;
     expect(s1, isNotNull);
@@ -151,6 +152,7 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(ch1.snapshot.value, isNull);
     expect(ch2.snapshot.value, isNull);
+    expect(topStandaloneDropletChannels.channels, isEmpty);
     ch1.dispose();
     ch2.dispose();
     c1.dispose();

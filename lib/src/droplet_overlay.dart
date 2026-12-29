@@ -87,16 +87,22 @@ class DropletOverlayChannel {
   /// 内容（null=未捕获，shader 退回玻璃面分支）
   final ValueNotifier<DropletTexture?> pageTexture = ValueNotifier(null);
 
+  /// 通道级显隐（standaloneOverlay 页面被覆盖/TickerMode 关闭时置 true）。
+  /// 由写入方在 postFrame 回调里修改（避开锁树/构建期通知），
+  /// DropletOverlayHost 监听并在 hidden=true 时直接跳过透镜子树构建。
+  final ValueNotifier<bool> hidden = ValueNotifier(false);
+
   /// 帧末清空快照（源卸载/降级路径用）：dispose 可能发生在 finalizeTree
   /// 的锁定树窗口，同步写 [snapshot] 会通知宿主在锁定树中 setState 抛
   /// 「widget tree was locked」异常——统一推迟到帧末写入，写入方不再
   /// 各自维护同款 postFrame 样板
   void clearSnapshotDeferred() {
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_disposed) {
-        snapshot.value = null;
-        barTexture.value = null;
-      }
+      // 只清快照，绝不清 barTexture：navDropletTabTexture 就是
+      // bottomBarDropletChannel.barTexture，底栏 push 卸载重挂依赖它
+      // 继承上一次捕获纹理以恢复静息水滴（清空会导致 requireBarTextureAtRest
+      // 门在返回后持续关闭、底栏水滴不回来）。
+      if (!_disposed) snapshot.value = null;
     });
   }
 
@@ -113,8 +119,36 @@ class DropletOverlayChannel {
     snapshot.dispose();
     barTexture.dispose();
     pageTexture.dispose();
+    hidden.dispose();
   }
 }
+
+/// 顶层水滴通道注册表：供多个需要并发显示的独立水滴（如曲库上下两行
+/// 分段胶囊各自的 standaloneOverlay 水滴）把通道登记进来，由应用根层
+/// （uiScale FittedBox 之外的顶层 Stack）统一为每个通道渲染一个
+/// DropletOverlayHost——保证宿主 Stack 局部坐标与快照 rect 的
+/// localToGlobal 视图全局坐标严格同系，消除 FittedBox 二次缩放偏位。
+class DropletOverlayChannelRegistry extends ChangeNotifier {
+  final List<DropletOverlayChannel> _channels = [];
+
+  List<DropletOverlayChannel> get channels =>
+      List<DropletOverlayChannel>.unmodifiable(_channels);
+
+  void register(DropletOverlayChannel channel) {
+    if (_channels.contains(channel)) return;
+    _channels.add(channel);
+    notifyListeners();
+  }
+
+  void unregister(DropletOverlayChannel channel) {
+    if (_channels.remove(channel)) {
+      notifyListeners();
+    }
+  }
+}
+
+/// 顶栏 standaloneOverlay 独立水滴的全局通道注册表（应用根层监听渲染）
+final topStandaloneDropletChannels = DropletOverlayChannelRegistry();
 
 /// 底栏指示水滴通道（shell 底栏写，应用顶层宿主渲染）
 final bottomBarDropletChannel = DropletOverlayChannel();
@@ -201,6 +235,7 @@ class _DropletOverlayHostState extends State<DropletOverlayHost> {
       widget.channel.snapshot,
       widget.channel.barTexture,
       widget.channel.pageTexture,
+      widget.channel.hidden,
     ]);
     _merged!.addListener(_onChanged);
   }
@@ -220,17 +255,18 @@ class _DropletOverlayHostState extends State<DropletOverlayHost> {
     final s = widget.channel.snapshot.value;
     final barTex = widget.channel.barTexture.value;
     final pageTex = widget.channel.pageTexture.value;
+    final hiddenNow = widget.hidden || widget.channel.hidden.value;
     return Positioned.fill(
       child: IgnorePointer(
         child: AnimatedOpacity(
           duration: const Duration(milliseconds: 240),
           curve: Curves.easeOutCubic,
           // hidden 恒 false 的宿主（顶栏 pill）恒 1.0，不产生过渡动画
-          opacity: widget.hidden ? widget.hiddenOpacity : 1.0,
+          opacity: hiddenNow ? widget.hiddenOpacity : 1.0,
           child: Stack(
             clipBehavior: Clip.none,
             children: [
-              if (!widget.hidden &&
+              if (!hiddenNow &&
                   s != null &&
                   (s.liquid ||
                       !widget.requireBarTextureAtRest ||

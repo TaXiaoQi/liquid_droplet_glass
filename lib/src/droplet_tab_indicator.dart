@@ -136,43 +136,35 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
   bool _publishedLiquid = false;
   final GlobalKey _boxKey = GlobalKey();
 
-  // standaloneOverlay 顶层水滴宿主状态
-  OverlayEntry? _overlayEntry;
-  bool _overlayInserting = false;
-  final ValueNotifier<bool> _overlayHidden = ValueNotifier<bool>(false);
+  // standaloneOverlay 顶层水滴宿主状态：不再插进 root Navigator 的 Overlay
+  //（root Overlay 位于 app.dart 的 FittedBox(uiScale) 内部，快照 s.rect 是
+  // localToGlobal 视图全局坐标，放进去会被 FittedBox 二次缩放导致气泡中心
+  // 偏上 0.1×y（uiScale=0.9 时偏 31~40px）且 shader screenRect 采样原点错位）。
+  // 改为把通道登记进 topStandaloneDropletChannels，由应用根层 FittedBox 外
+  // 的 Stack（与底栏水滴同层）统一渲染，坐标系严格 1:1。
+  bool _standaloneRegistered = false;
 
   void _ensureStandaloneOverlay() {
-    if (!widget.standaloneOverlay || _overlayEntry != null || _overlayInserting) return;
+    if (!widget.standaloneOverlay || _standaloneRegistered) return;
     final channel = widget.channel;
-    if (channel == null) return;
-    _overlayInserting = true;
+    if (channel == null || channel.disposed) return;
+    _standaloneRegistered = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _overlayInserting = false;
-      if (!mounted || _overlayEntry != null) return;
-      final overlay = Overlay.maybeOf(context, rootOverlay: true) ?? Overlay.maybeOf(context);
-      if (overlay == null) return;
-      final entry = OverlayEntry(builder: (ctx) {
-        return ValueListenableBuilder<bool>(
-          valueListenable: _overlayHidden,
-          builder: (_, hidden, __) => DropletOverlayHost(
-            channel: channel,
-            hidden: hidden,
-            hiddenOpacity: 0.0,
-            requireBarTextureAtRest: true,
-          ),
-        );
-      });
-      _overlayEntry = entry;
-      overlay.insert(entry);
+      if (!mounted) return;
+      if (channel.disposed) return;
+      topStandaloneDropletChannels.register(channel);
     });
   }
 
   void _removeStandaloneOverlay() {
-    final entry = _overlayEntry;
-    _overlayEntry = null;
-    if (entry != null) {
-      entry.remove();
-      entry.dispose();
+    final channel = widget.channel;
+    _standaloneRegistered = false;
+    if (channel != null) {
+      // unregister 会 notifyListeners 触发应用根层 setState——dispose 可能处于
+      // finalizeTree 锁树窗口，必须推迟到帧末执行。
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        topStandaloneDropletChannels.unregister(channel);
+      });
     }
   }
 
@@ -203,12 +195,8 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
     widget.controller.animation!.removeListener(_onAnim);
     _tickerC?.dispose();
     _cap?.dispose();
-    // 注意：_overlayHidden 不立即 dispose——OverlayEntry.remove() 在下一帧
-    // Overlay 重排时才卸载内部 ValueListenableBuilder，立即 dispose 会让其
-    // unmount 时 removeListener 抛 used after disposed。entry 已 remove，
-    // ValueNotifier 随 GC 回收即可。
-    // dispose 可能处于锁树窗口：所有 ValueNotifier 清空一律推迟到帧末且
-    // 由 clearSnapshotDeferred 内的 _disposed 守卫短路已释放通道。
+    // dispose 可能处于锁树窗口：通道注销与 ValueNotifier 清空一律推迟到
+    // 帧末，并由 clearSnapshotDeferred 内的 _disposed 守卫短路已释放通道。
     widget.channel?.clearSnapshotDeferred();
     super.dispose();
   }
@@ -487,7 +475,11 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
             }
             WidgetsBinding.instance.addPostFrameCallback((_) {
               if (!mounted || ch.disposed) return;
-              _overlayHidden.value = !activeVisible;
+              if (!activeVisible && !ch.hidden.value) {
+                ch.hidden.value = true;
+              } else if (activeVisible && ch.hidden.value) {
+                ch.hidden.value = false;
+              }
               final b = _boxKey.currentContext?.findRenderObject() as RenderBox?;
               if (b == null || !b.attached || !b.hasSize) return;
               final leftX =
