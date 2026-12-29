@@ -490,17 +490,34 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
               _overlayHidden.value = !activeVisible;
               final b = _boxKey.currentContext?.findRenderObject() as RenderBox?;
               if (b == null || !b.attached || !b.hasSize) return;
-              final localRect = Rect.fromCenter(
-                center: Offset(cxOverlay, constraints.maxHeight / 2),
-                width: wOverlay,
-                height: hOverlay,
+              final leftX =
+                  b.localToGlobal(Offset(cxOverlay - wOverlay / 2, 0)).dx;
+              final rightX =
+                  b.localToGlobal(Offset(cxOverlay + wOverlay / 2, 0)).dx;
+              final boxZeroY = b.localToGlobal(Offset.zero).dy;
+              final hGlobal = (b.localToGlobal(Offset(0, hOverlay)).dy - boxZeroY).abs();
+              // 悬浮底栏 anchorGroupCyLocal 同源：水滴纵向中心锚定真实 TabBar
+              // 内容边界的屏幕视觉中心，避免内层 Stack 高度/padding 差异让水滴
+              // 偏上偏离标签文字中心。
+              final contentRo =
+                  widget.contentCaptureKey?.currentContext?.findRenderObject();
+              final double contentTop;
+              final double contentH;
+              if (contentRo is RenderBox && contentRo.attached && contentRo.hasSize) {
+                contentTop = contentRo.localToGlobal(Offset.zero).dy;
+                contentH = (contentRo.localToGlobal(Offset(0, contentRo.size.height)).dy - contentTop).abs();
+              } else {
+                contentTop = boxZeroY;
+                contentH = (b.localToGlobal(Offset(0, b.size.height)).dy - boxZeroY).abs();
+              }
+              final cyGlobal = contentTop + contentH / 2;
+              final rect = Rect.fromCenter(
+                center: Offset((leftX + rightX) / 2, cyGlobal),
+                width: (rightX - leftX).abs(),
+                height: hGlobal,
               );
-              final topLeft = b.localToGlobal(localRect.topLeft);
-              final bottomRight = b.localToGlobal(localRect.bottomRight);
-              final rect = Rect.fromPoints(topLeft, bottomRight);
-              final barTop = b.localToGlobal(Offset.zero).dy;
-              final barHeight =
-                  (b.localToGlobal(Offset(0, b.size.height)).dy - barTop).abs();
+              final barTop = boxZeroY;
+              final barHeight = contentH;
               final visualScale =
                   hOverlay > 0.5 ? (rect.height / hOverlay).abs() : 1.0;
               final refractVal =
