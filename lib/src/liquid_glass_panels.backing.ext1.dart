@@ -205,6 +205,7 @@ extension RenderLiquidBackingPart1 on RenderLiquidBacking {
   }
 
   void _onTransitionBlurSync() {
+    if (_disposed || !attached) return;
     // 转场边沿必须各重绘一次：即使 Dart 侧不重绘，retained 的旧图层树
     // 每帧仍会在合成期重新采样 backdrop——转场动画中 ImageFilter.shader
     // 的 backdrop 采样在部分设备/Impeller 上失效（毛玻璃普通 blur 同场景
@@ -221,11 +222,13 @@ extension RenderLiquidBackingPart1 on RenderLiquidBacking {
   }
 
   void _onScrollChanged() {
+    if (_disposed || !attached) return;
     if (_host.globalIsTransitioning.value || _host.globalIsTabSwitching.value) return;
     if (_frozen == null) markNeedsPaint();
   }
 
   void _onScrollTick() {
+    if (_disposed || !attached) return;
     if (_host.globalIsTransitioning.value || _host.globalIsTabSwitching.value) return;
     // chrome 缓存帧保留：滚动中玻璃改画帧裁剪（帧由抓帧侧低频刷新），
     // 只有普通烘焙图才需要炸图切实时渲染

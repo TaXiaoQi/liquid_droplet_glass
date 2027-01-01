@@ -20,8 +20,8 @@ LiquidGlassHost get _host => LiquidGlassHost.instance;
 ui.Image? get _hostGlobalGlassSnapshot => _host.globalGlassSnapshotGetter();
 double get _hostGlobalGlassSnapshotDpr => _host.globalGlassSnapshotDprGetter();
 
-typedef BackingOverlayCallback =
-    void Function(PaintingContext context, Offset offset);
+typedef BackingOverlayCallback = void Function(
+    PaintingContext context, Offset offset);
 
 /// 栏内容捕获纹理（旧名兼容）：实现已下沉液态水滴效果库的
 /// DropletTexture——底栏/顶栏水滴共用（底栏液态期间低频 toImage
@@ -136,16 +136,16 @@ class GlassDropletLens {
 
   @override
   int get hashCode => Object.hash(
-    center,
-    radius,
-    depth,
-    band,
-    refract,
-    chroma,
-    iconImage,
-    iconOrigin,
-    iconSize,
-  );
+        center,
+        radius,
+        depth,
+        band,
+        refract,
+        chroma,
+        iconImage,
+        iconOrigin,
+        iconSize,
+      );
 }
 
 class XianyuGlass extends StatefulWidget {
@@ -270,6 +270,11 @@ class _XianyuGlassState extends State<XianyuGlass>
   @override
   void initState() {
     super.initState();
+    // 独立包自包含预热：shader 启用门（backing.ext2 `iconSamplerPlaceholder != null`）
+    // 依赖该 1x1 透明纹理；toImageSync 同步完成，首帧 build 前即就位。
+    // 旧实现只依赖宿主 main() 手动预热，单独使用本包时占位图恒 null 导致
+    // 所有面板静默退化为纯磨砂 blur、无折射/色散。
+    ensureIconSamplerPlaceholder();
     final cached = _cachedProgram;
     if (cached != null) {
       _shader = cached.fragmentShader();
@@ -460,7 +465,8 @@ class _XianyuGlassState extends State<XianyuGlass>
     try {
       _programFuture ??= ui.FragmentProgram.fromAsset(
         'packages/liquid_droplet_glass/shaders/liquid_glass.frag',
-      ).catchError((Object _) => ui.FragmentProgram.fromAsset('shaders/liquid_glass.frag'));
+      ).catchError((Object _) =>
+          ui.FragmentProgram.fromAsset('shaders/liquid_glass.frag'));
       final program = await _programFuture!;
       _cachedProgram = program;
       if (!mounted) return;
@@ -493,8 +499,7 @@ class _XianyuGlassState extends State<XianyuGlass>
   void _onGlobalState() {
     if (!mounted) return;
     if (widget.alwaysLive) return;
-    final idle =
-        !_host.globalIsScrolling.value &&
+    final idle = !_host.globalIsScrolling.value &&
         !_host.globalIsTransitioning.value &&
         !_host.globalIsDragging.value;
     if (idle == _idle) return;
@@ -624,7 +629,7 @@ class _XianyuGlassState extends State<XianyuGlass>
         sinceTransition == null
             ? 'capture inst=${identityHashCode(this).toRadixString(16)}'
             : 'capture inst=${identityHashCode(this).toRadixString(16)} '
-                  '@+${DateTime.now().difference(sinceTransition).inMilliseconds}ms',
+                '@+${DateTime.now().difference(sinceTransition).inMilliseconds}ms',
       );
       // toImage 离屏渲染中 shader 的 backdrop 采样无内容（产物恒黑），
       // 图不保存不展示——capture 仅作为「backdrop 已验证就绪」的一次性

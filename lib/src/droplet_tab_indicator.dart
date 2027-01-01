@@ -86,7 +86,8 @@ double flightBloomFor(double pos, double animV, double animVel) {
   return math.sin(math.pi * (pos - pos.floorToDouble())).abs().clamp(0.0, 1.0);
 }
 
-double dragMotionFraction(bool dragging, double dragVel, double animVel, double tabW) {
+double dragMotionFraction(
+    bool dragging, double dragVel, double animVel, double tabW) {
   final vel = dragging ? dragVel : animVel;
   return dropletVelocityMf(vel.abs() * tabW);
 }
@@ -192,7 +193,8 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
   @override
   void dispose() {
     _removeStandaloneOverlay();
-    widget.controller.animation!.removeListener(_onAnim);
+    // 宿主若在树卸载前先 dispose 了 TabController，animation 已为空，需安全判空。
+    widget.controller.animation?.removeListener(_onAnim);
     _tickerC?.dispose();
     _cap?.dispose();
     // dispose 可能处于锁树窗口：通道注销与 ValueNotifier 清空一律推迟到
@@ -434,7 +436,8 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
             _press,
             flightBloomFor(_pos, _animV, _animVel),
           );
-          final double velPxD = (_dragActive ? _dragVel : _animVel).abs() * tabW;
+          final double velPxD =
+              (_dragActive ? _dragVel : _animVel).abs() * tabW;
           final double dragMfLocal = dropletVelocityMf(velPxD);
           final double mfVal = math.max(effPress, dragMfLocal);
           final bool dropletOn = _dragActive ||
@@ -480,14 +483,16 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
               } else if (activeVisible && ch.hidden.value) {
                 ch.hidden.value = false;
               }
-              final b = _boxKey.currentContext?.findRenderObject() as RenderBox?;
+              final b =
+                  _boxKey.currentContext?.findRenderObject() as RenderBox?;
               if (b == null || !b.attached || !b.hasSize) return;
               final leftX =
                   b.localToGlobal(Offset(cxOverlay - wOverlay / 2, 0)).dx;
               final rightX =
                   b.localToGlobal(Offset(cxOverlay + wOverlay / 2, 0)).dx;
               final boxZeroY = b.localToGlobal(Offset.zero).dy;
-              final hGlobal = (b.localToGlobal(Offset(0, hOverlay)).dy - boxZeroY).abs();
+              final hGlobal =
+                  (b.localToGlobal(Offset(0, hOverlay)).dy - boxZeroY).abs();
               // 悬浮底栏 anchorGroupCyLocal 同源：水滴纵向中心锚定真实 TabBar
               // 内容边界的屏幕视觉中心，避免内层 Stack 高度/padding 差异让水滴
               // 偏上偏离标签文字中心。
@@ -496,15 +501,23 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
               final double contentTop;
               final double contentH;
               final double contentLeft;
-              if (contentRo is RenderBox && contentRo.attached && contentRo.hasSize) {
+              if (contentRo is RenderBox &&
+                  contentRo.attached &&
+                  contentRo.hasSize) {
                 final cZero = contentRo.localToGlobal(Offset.zero);
                 contentLeft = cZero.dx;
                 contentTop = cZero.dy;
-                contentH = (contentRo.localToGlobal(Offset(0, contentRo.size.height)).dy - contentTop).abs();
+                contentH = (contentRo
+                            .localToGlobal(Offset(0, contentRo.size.height))
+                            .dy -
+                        contentTop)
+                    .abs();
               } else {
                 contentLeft = b.localToGlobal(Offset.zero).dx;
                 contentTop = boxZeroY;
-                contentH = (b.localToGlobal(Offset(0, b.size.height)).dy - boxZeroY).abs();
+                contentH =
+                    (b.localToGlobal(Offset(0, b.size.height)).dy - boxZeroY)
+                        .abs();
               }
               final iconOriginNow = Offset(contentLeft, contentTop);
               final cyGlobal = contentTop + contentH / 2;
@@ -517,8 +530,9 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
               final barHeight = contentH;
               final visualScale =
                   hOverlay > 0.5 ? (rect.height / hOverlay).abs() : 1.0;
-              final refractVal =
-                  dropletRefractBase(dropH) * kDropletRefractBoost * visualScale;
+              final refractVal = dropletRefractBase(dropH) *
+                  kDropletRefractBoost *
+                  visualScale;
               final bandVal = dropletBand(dropH, mfVal) * visualScale;
               ch.barTexture.value = _cap?.texture;
               final prev = ch.snapshot.value;
@@ -530,7 +544,10 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
                   prev.refract != refractVal ||
                   prev.band != bandVal ||
                   prev.depth != mfVal ||
-                  prev.shear != (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.12 ||
+                  prev.shear !=
+                      (_dragActive ? _dragVel : _animVel).sign *
+                          _defX.x *
+                          0.12 ||
                   prev.barTop != barTop ||
                   prev.barHeight != barHeight ||
                   prev.iconOrigin != iconOriginNow;
@@ -538,7 +555,8 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
                 ch.snapshot.value = DropletOverlaySnapshot(
                   rect: rect,
                   iconOrigin: iconOriginNow,
-                  shear: (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.12,
+                  shear:
+                      (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.12,
                   liquid: dropletOn,
                   radius: rect.shortestSide / 2,
                   refract: refractVal,
@@ -561,7 +579,10 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
           }
 
           // 兼容旧的外部 channel 模式（保留原行为）
-          final mfLegacy = math.max(_press, dropletVelocityMf((_dragActive ? _dragVel : _animVel).abs() * tabW));
+          final mfLegacy = math.max(
+              _press,
+              dropletVelocityMf(
+                  (_dragActive ? _dragVel : _animVel).abs() * tabW));
           final out = widget.dropletRectOut;
           if (out != null) {
             final holeOn = liquid;
@@ -593,12 +614,15 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
                 channel.snapshot.value = DropletOverlaySnapshot(
                   rect: rect,
                   radius: rect.shortestSide / 2,
-                  refract: dropletRefractBase(dropH) * kDropletRefractBoost * kTopDropletRefractBoost,
+                  refract: dropletRefractBase(dropH) *
+                      kDropletRefractBoost *
+                      kTopDropletRefractBoost,
                   band: dropletBand(dropH, mfLegacy),
                   chroma: 0.5,
                   depth: mfLegacy.clamp(0.0, 1.0),
                   press: _press.clamp(0.0, 1.0),
-                  shear: (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.15,
+                  shear:
+                      (_dragActive ? _dragVel : _animVel).sign * _defX.x * 0.15,
                   liquid: true,
                   barTop: _cap?.texture?.rect.top ?? 0,
                   barHeight: _cap?.texture?.rect.height ?? widget.barHeight,
@@ -648,7 +672,6 @@ class _LiquidDropletTabIndicatorState extends State<LiquidDropletTabIndicator>
       ),
     );
   }
-
 }
 
 /// 开箱即用组合件：玻璃胶囊 + [TabBar]（自带指示块置透明、RepaintBoundary
@@ -740,8 +763,7 @@ class _DropletTabBarPillState extends State<DropletTabBarPill>
                         indicatorSize: TabBarIndicatorSize.tab,
                         overlayColor:
                             const WidgetStatePropertyAll(Colors.transparent),
-                        labelPadding:
-                            const EdgeInsets.symmetric(horizontal: 8),
+                        labelPadding: const EdgeInsets.symmetric(horizontal: 8),
                       ),
                     ),
                     child: TabBar(

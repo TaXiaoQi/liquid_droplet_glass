@@ -272,15 +272,23 @@ class RenderLiquidBacking extends RenderBox {
     if (_useChromeFrame) {
       unregisterChromeFace(this);
     }
+    _unsubscribeHost();
+    super.detach();
+  }
+
+  void _unsubscribeHost() {
     _host.globalScrollOffset.removeListener(_onScrollChanged);
     _host.globalScrollTick.removeListener(_onScrollTick);
     _host.globalIsTransitioning.removeListener(_onTransitionBlurSync);
     _host.globalIsTabSwitching.removeListener(_onTransitionBlurSync);
-    super.detach();
   }
 
   // 转场/换页中 shader 降级开关（由 _onTransitionBlurSync 维护）
   bool _liveUseShader = true;
+
+  // RenderObject 已释放标记：即使某些异常路径（重复 attach / 通知迭代中
+  // 移除）让监听残留，回调也不得再触碰已 dispose 的 RenderObject。
+  bool _disposed = false;
 
   /// 最近一次真实 paint 时刻：ripple tick 以此判定实例可见性——keepAlive
   /// 页签的 offstage 实例（PageView 缓存页）attached 但不被绘制，若仍
@@ -346,6 +354,12 @@ class RenderLiquidBacking extends RenderBox {
 
   @override
   void dispose() {
+    // 部分卸载路径会先 dispose 而未经过 detach（或 detach 后仍被
+    // 全局信号持有引用）；全局 Transition/TabSwitching 通知在 pop 瞬间
+    // 广播时会对已 dispose 的 RenderObject 调用 markNeedsPaint 触发
+    // !_debugDisposed 断言。这里再摘一次监听兜底（removeListener 幂等）。
+    _disposed = true;
+    _unsubscribeHost();
     _blurHandle.layer?.filter = ui.ImageFilter.blur(sigmaX: 0, sigmaY: 0);
     _shaderHandle.layer?.filter = ui.ImageFilter.blur(sigmaX: 0, sigmaY: 0);
     _snapShaderHandle.layer?.imageFilter = ui.ImageFilter.blur(

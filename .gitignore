@@ -7,3 +7,7 @@ pubspec.lock
 example/pubspec.lock
 example/build/
 example/.dart_tool/
+
+# AI 项目记忆文件（仅本地生效，不同步 GitHub）
+/AGENTS.md
+/CLAUDE.md
